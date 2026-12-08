@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { Theme } from '../data/courses';
 import { DS, rng, type Track } from '../game/track';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mat } from './riderModel';
 
 const tmp = { x: 0, y: 0, z: 0 };
@@ -28,7 +29,9 @@ export function textTexture(lines: string[], bg: string, fg: string, w = 512, h 
 
 export interface WorldBits {
   group: THREE.Group;
-  boxes: { mesh: THREE.Mesh; bi: number; k: number }[];
+  boxes: { bi: number; k: number; i: number }[];
+  gems: THREE.InstancedMesh | null;
+  gemPos: THREE.Vector3[];
   padTex: THREE.Texture;
   animated: ((t: number) => void)[];
   sky: THREE.Mesh;
@@ -120,109 +123,118 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     group.add(new THREE.Mesh(ng, new THREE.MeshBasicMaterial({ color: theme.accent, transparent: true, opacity: 0.55, side: THREE.DoubleSide, fog: true })));
   }
 
-  // ---------------------------------------------------------------- ramps
+  // ---------------------------------------------------------------- ramps (all in one mesh)
   const rampSnow = new THREE.Color(theme.snow).lerp(new THREE.Color(theme.accent2), 0.12);
-  for (const rp of T.ramps) {
+  {
     const pos: number[] = [];
     const col: number[] = [];
     const idx: number[] = [];
-    const ns = 10;
-    const nx = rp.big ? 8 : 3;
-    const lip = new THREE.Color(rp.big ? theme.accent : theme.accent2);
-    // top surface
-    for (let a = 0; a <= ns; a++) {
-      const s = rp.s0 + (rp.len * a) / ns;
-      for (let b = 0; b <= nx; b++) {
-        const x = rp.x0 + ((rp.x1 - rp.x0) * b) / nx;
-        T.world(s, x, T.groundY(s, x) + 0.02, tmp);
-        pos.push(tmp.x, tmp.y, tmp.z);
-        C.copy(rampSnow);
-        if (a >= ns - 1) C.copy(lip);
-        col.push(C.r, C.g, C.b);
-      }
-    }
-    for (let a = 0; a < ns; a++)
-      for (let b = 0; b < nx; b++) {
-        const i = a * (nx + 1) + b;
-        idx.push(i, i + nx + 1, i + 1, i + 1, i + nx + 1, i + nx + 2);
-      }
-    // the lip face and the sides drop to the snow
-    const base = pos.length / 3;
-    const sEnd = rp.s0 + rp.len - 0.001;
-    for (let b = 0; b <= nx; b++) {
-      const x = rp.x0 + ((rp.x1 - rp.x0) * b) / nx;
-      T.world(sEnd, x, T.groundY(sEnd, x), tmp);
-      pos.push(tmp.x, tmp.y, tmp.z);
-      T.world(sEnd, x, T.baseY(sEnd, x) - 0.2, tmp);
-      pos.push(tmp.x, tmp.y, tmp.z);
-      C.copy(shade);
-      col.push(C.r, C.g, C.b, C.r, C.g, C.b);
-    }
-    for (let b = 0; b < nx; b++) {
-      const i = base + b * 2;
-      idx.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
-    }
-    for (const side of [0, 1]) {
-      const x = side ? rp.x1 : rp.x0;
-      const b0 = pos.length / 3;
+    const flags: THREE.Matrix4[] = [];
+    for (const rp of T.ramps) {
+      const ns = 10;
+      const nx = rp.big ? 8 : 3;
+      const lip = new THREE.Color(rp.big ? theme.accent : theme.accent2);
+      let base = pos.length / 3;
       for (let a = 0; a <= ns; a++) {
         const s = rp.s0 + (rp.len * a) / ns - (a === ns ? 0.001 : 0);
-        T.world(s, x, T.groundY(s, x), tmp);
-        pos.push(tmp.x, tmp.y, tmp.z);
-        T.world(s, x, T.baseY(s, x) - 0.2, tmp);
-        pos.push(tmp.x, tmp.y, tmp.z);
-        C.copy(rp.big ? lip : shade);
-        col.push(C.r, C.g, C.b, C.r, C.g, C.b);
+        for (let b = 0; b <= nx; b++) {
+          const x = rp.x0 + ((rp.x1 - rp.x0) * b) / nx;
+          T.world(s, x, T.groundY(s, x) + 0.02, tmp);
+          pos.push(tmp.x, tmp.y, tmp.z);
+          C.copy(a >= ns - 1 ? lip : rampSnow);
+          if (a < ns - 1 && b % 2 === 1) C.lerp(shade, 0.12);
+          col.push(C.r, C.g, C.b);
+        }
       }
-      for (let a = 0; a < ns; a++) {
-        const i = b0 + a * 2;
-        if (side) idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
-        else idx.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+      for (let a = 0; a < ns; a++)
+        for (let b = 0; b < nx; b++) {
+          const i = base + a * (nx + 1) + b;
+          idx.push(i, i + nx + 1, i + 1, i + 1, i + nx + 1, i + nx + 2);
+        }
+      // the lip face and the sides drop to the snow
+      base = pos.length / 3;
+      const sEnd = rp.s0 + rp.len - 0.001;
+      for (let b = 0; b <= nx; b++) {
+        const x = rp.x0 + ((rp.x1 - rp.x0) * b) / nx;
+        T.world(sEnd, x, T.groundY(sEnd, x), tmp);
+        pos.push(tmp.x, tmp.y, tmp.z);
+        T.world(sEnd, x, T.baseY(sEnd, x) - 0.2, tmp);
+        pos.push(tmp.x, tmp.y, tmp.z);
+        col.push(shade.r, shade.g, shade.b, shade.r, shade.g, shade.b);
       }
+      for (let b = 0; b < nx; b++) {
+        const i = base + b * 2;
+        idx.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+      }
+      for (const side of [0, 1]) {
+        const x = side ? rp.x1 : rp.x0;
+        const b0 = pos.length / 3;
+        const c = rp.big ? lip : shade;
+        for (let a = 0; a <= ns; a++) {
+          const s = rp.s0 + (rp.len * a) / ns - (a === ns ? 0.001 : 0);
+          T.world(s, x, T.groundY(s, x), tmp);
+          pos.push(tmp.x, tmp.y, tmp.z);
+          T.world(s, x, T.baseY(s, x) - 0.2, tmp);
+          pos.push(tmp.x, tmp.y, tmp.z);
+          col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+        }
+        for (let a = 0; a < ns; a++) {
+          const i = b0 + a * 2;
+          if (side) idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+          else idx.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+        }
+      }
+      if (rp.big)
+        for (const x of [rp.x0, rp.x1]) {
+          T.world(sEnd, x, T.groundY(sEnd, x), tmp);
+          flags.push(new THREE.Matrix4().makeTranslation(tmp.x, tmp.y + 0.8, tmp.z));
+        }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
-    group.add(m);
-    if (rp.big) {
-      // flags on the lip
-      for (const x of [rp.x0, rp.x1]) {
-        T.world(sEnd, x, T.groundY(sEnd, x), tmp);
-        const f = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.6, 4), mat(theme.accent, 0.5));
-        f.position.set(tmp.x, tmp.y + 0.8, tmp.z);
-        group.add(f);
-      }
+    group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })));
+    if (flags.length) {
+      const fm = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 1.6, 4), mat(theme.accent, 0.5), flags.length);
+      flags.forEach((m, i) => fm.setMatrixAt(i, m));
+      fm.computeBoundingSphere();
+      group.add(fm);
     }
   }
 
-  // ---------------------------------------------------------------- rails
-  const railMat = new THREE.MeshLambertMaterial({ color: theme.accent2, emissive: theme.accent2, emissiveIntensity: 0.7 });
-  for (const rl of T.rails) {
-    const pts: THREE.Vector3[] = [];
-    const posts: THREE.Vector3[] = [];
-    for (let s = rl.s0; s <= rl.s1 + 0.01; s += 2) {
-      const x = T.railX(rl, s);
-      const by = T.baseY(s, x);
-      T.world(s, x, by + rl.h, tmp);
-      pts.push(new THREE.Vector3(tmp.x, tmp.y, tmp.z));
-      if (Math.round(s - rl.s0) % 6 === 0) {
-        T.world(s, x, by, tmp);
-        posts.push(new THREE.Vector3(tmp.x, tmp.y, tmp.z));
+  // ---------------------------------------------------------------- rails (one glowing mesh, posts instanced)
+  {
+    const railMat = new THREE.MeshLambertMaterial({ color: theme.accent2, emissive: theme.accent2, emissiveIntensity: 0.7 });
+    const tubes: THREE.BufferGeometry[] = [];
+    const posts: THREE.Matrix4[] = [];
+    for (const rl of T.rails) {
+      const pts: THREE.Vector3[] = [];
+      for (let s = rl.s0; s <= rl.s1 + 0.01; s += 2) {
+        const x = T.railX(rl, s);
+        const by = T.baseY(s, x);
+        T.world(s, x, by + rl.h, tmp);
+        pts.push(new THREE.Vector3(tmp.x, tmp.y, tmp.z));
+        if (Math.round(s - rl.s0) % 6 === 0) {
+          T.world(s, x, by, tmp);
+          posts.push(new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y + rl.h / 2, tmp.z), new THREE.Quaternion(), new THREE.Vector3(1, rl.h, 1)));
+        }
       }
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.08, 6);
+      tube.deleteAttribute('uv');
+      tubes.push(tube);
     }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, pts.length * 2, 0.08, 6), railMat));
-    for (const p of posts) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, rl.h, 0.1), mat(0x444455));
-      post.position.set(p.x, p.y + rl.h / 2, p.z);
-      group.add(post);
+    if (tubes.length) group.add(new THREE.Mesh(mergeGeometries(tubes), railMat));
+    if (posts.length) {
+      const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1, 0.1), mat(0x444455), posts.length);
+      posts.forEach((m, i) => pm.setMatrixAt(i, m));
+      pm.computeBoundingSphere();
+      group.add(pm);
     }
   }
 
-  // ---------------------------------------------------------------- boost pads
+  // ---------------------------------------------------------------- boost pads (one mesh)
   const padCv = document.createElement('canvas');
   padCv.width = 64;
   padCv.height = 128;
@@ -246,52 +258,80 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   padTex.wrapT = THREE.RepeatWrapping;
   padTex.repeat.set(1, 2);
   padTex.colorSpace = THREE.SRGBColorSpace;
-  const padMat = new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.95 });
-  for (const p of T.pads) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 5), padMat);
-    T.world(p.s, p.x, T.groundY(p.s, p.x) + 0.06, tmp);
-    m.position.set(tmp.x, tmp.y, tmp.z);
-    m.rotation.order = 'YXZ';
-    m.rotation.y = T.yawAt(p.s) + Math.PI;
-    m.rotation.x = -Math.PI / 2 + Math.atan(T.gradeAt(p.s));
-    group.add(m);
+  {
+    const pads: THREE.BufferGeometry[] = [];
+    const o = new THREE.Object3D();
+    o.rotation.order = 'YXZ';
+    for (const p of T.pads) {
+      T.world(p.s, p.x, T.groundY(p.s, p.x) + 0.06, tmp);
+      o.position.set(tmp.x, tmp.y, tmp.z);
+      o.rotation.y = T.yawAt(p.s) + Math.PI;
+      o.rotation.x = -Math.PI / 2 + Math.atan(T.gradeAt(p.s));
+      o.updateMatrix();
+      pads.push(new THREE.PlaneGeometry(3.6, 5).applyMatrix4(o.matrix));
+    }
+    if (pads.length) group.add(new THREE.Mesh(mergeGeometries(pads), new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.95 })));
   }
   animated.push((t) => (padTex.offset.y = -t * 2));
 
-  // ---------------------------------------------------------------- item boxes
-  const boxTex = textTexture(['?'], '#ffcf1f', '#ffffff', 128, 128, '900 110px "Arial Black", Impact, sans-serif');
-  const boxMat = new THREE.MeshLambertMaterial({ map: boxTex, emissive: 0xffaa00, emissiveIntensity: 0.35, transparent: true, opacity: 0.92 });
-  const boxGeo = new THREE.BoxGeometry(1.3, 1.3, 1.3);
+  // ---------------------------------------------------------------- mystery gems (item boxes), instanced
   const boxes: WorldBits['boxes'] = [];
+  const gemPos: THREE.Vector3[] = [];
   T.boxes.forEach((b, bi) =>
     b.xs.forEach((x, k) => {
-      const m = new THREE.Mesh(boxGeo, boxMat);
-      T.world(b.s, x, T.baseY(b.s, x) + 1.4, tmp);
-      m.position.set(tmp.x, tmp.y, tmp.z);
-      group.add(m);
-      boxes.push({ mesh: m, bi, k });
+      T.world(b.s, x, T.baseY(b.s, x) + 1.5, tmp);
+      gemPos.push(new THREE.Vector3(tmp.x, tmp.y, tmp.z));
+      boxes.push({ bi, k, i: gemPos.length - 1 });
     }),
   );
+  let gems: THREE.InstancedMesh | null = null;
+  if (gemPos.length) {
+    const gemGeo = new THREE.OctahedronGeometry(0.95, 0);
+    gemGeo.scale(1, 1.25, 1);
+    gems = new THREE.InstancedMesh(gemGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.25, flatShading: true, transparent: true, opacity: 0.9 }), gemPos.length);
+    const c = new THREE.Color();
+    gemPos.forEach((p, i) => {
+      gems!.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y, p.z));
+      gems!.setColorAt(i, c.setHSL((i * 0.13) % 1, 0.9, 0.6));
+    });
+    gems.computeBoundingSphere();
+    group.add(gems);
+  }
 
-  // ---------------------------------------------------------------- rocks, trees in the way
-  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-  for (const h of T.hazards) {
-    T.world(h.s, h.x, T.baseY(h.s, h.x), tmp);
-    let m: THREE.Object3D;
-    if (theme.decor === 'ice') {
-      m = new THREE.Mesh(new THREE.OctahedronGeometry(1, 0), mat(theme.accent2, 0.5));
-      m.scale.set(h.r * 0.8, h.r * 2.2, h.r * 0.8);
-      m.position.set(tmp.x, tmp.y + h.r * 1.2, tmp.z);
-    } else if (h.kind === 1 && theme.decor === 'pines') {
-      m = pineMesh(R, 1.3);
-      m.position.set(tmp.x, tmp.y, tmp.z);
-    } else {
-      m = new THREE.Mesh(rockGeo, mat(theme.decor === 'lava' ? 0x2b1d1d : 0x6f7682));
-      m.scale.set(h.r * 1.1, h.r * 0.8, h.r);
-      m.position.set(tmp.x, tmp.y + h.r * 0.35, tmp.z);
-      m.rotation.set(R() * 3, R() * 3, 0);
+  // ---------------------------------------------------------------- rocks, trees, ice in the way (merged)
+  {
+    const parts: THREE.BufferGeometry[] = [];
+    const o = new THREE.Object3D();
+    for (const h of T.hazards) {
+      T.world(h.s, h.x, T.baseY(h.s, h.x), tmp);
+      let g: THREE.BufferGeometry;
+      o.rotation.set(0, 0, 0);
+      if (theme.decor === 'ice') {
+        g = new THREE.OctahedronGeometry(1, 0);
+        paint(g, theme.accent2);
+        o.scale.set(h.r * 0.8, h.r * 2.2, h.r * 0.8);
+        o.position.set(tmp.x, tmp.y + h.r * 1.2, tmp.z);
+      } else if (h.kind === 1 && theme.decor === 'pines') {
+        g = pineGeometry().clone();
+        o.scale.setScalar(1.3);
+        o.position.set(tmp.x, tmp.y, tmp.z);
+      } else {
+        g = new THREE.DodecahedronGeometry(1, 0);
+        paint(g, theme.decor === 'lava' ? 0x2b1d1d : 0x6f7682);
+        o.scale.set(h.r * 1.1, h.r * 0.8, h.r);
+        o.position.set(tmp.x, tmp.y + h.r * 0.35, tmp.z);
+        o.rotation.set(R() * 3, R() * 3, 0);
+      }
+      o.updateMatrix();
+      g = (g.index ? g.toNonIndexed() : g).applyMatrix4(o.matrix);
+      for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'color') g.deleteAttribute(k);
+      parts.push(g);
     }
-    group.add(m);
+    if (parts.length) {
+      const g = mergeGeometries(parts);
+      g.computeVertexNormals();
+      group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: theme.decor === 'ice' ? theme.accent2 : 0, emissiveIntensity: theme.decor === 'ice' ? 0.35 : 0 })));
+    }
   }
 
   // ---------------------------------------------------------------- beside the course
@@ -475,7 +515,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     }
     animated.push((t) => (auroraMat.uniforms.t.value = t));
   }
-  return { group, boxes, padTex, animated, sky, skyGroup };
+  return { group, boxes, gems, gemPos, padTex, animated, sky, skyGroup };
 }
 
 let pineGeo: THREE.BufferGeometry | null = null;
@@ -496,11 +536,6 @@ function pineGeometry(): THREE.BufferGeometry {
   }
   pineGeo = merge(parts);
   return pineGeo;
-}
-function pineMesh(_R: () => number, sc: number): THREE.Mesh {
-  const m = new THREE.Mesh(pineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
-  m.scale.setScalar(sc);
-  return m;
 }
 function spireGeometry(): THREE.BufferGeometry {
   const a = new THREE.ConeGeometry(1.6, 6, 5).translate(0, 3, 0);

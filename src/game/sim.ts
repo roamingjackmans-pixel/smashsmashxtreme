@@ -819,7 +819,8 @@ export class Sim {
         for (const o of this.riders) if (o.idx !== p.owner && o.s > p.s && o.s - p.s < 70 && (!best || o.s < best.s)) best = o;
         if (best) p.x += Math.max(-6 * dt, Math.min(6 * dt, best.x - p.x));
         p.s += p.v * dt;
-        p.y = Math.max(T.groundY(p.s, p.x) + 1, p.y - 2 * dt);
+        const gy = T.groundY(p.s, p.x) + 1;
+        p.y += (gy - p.y) * Math.min(1, dt * 5);
       } else if (p.kind === 'avalanche') {
         p.s += p.v * dt;
         p.x += p.vx * dt;

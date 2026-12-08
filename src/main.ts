@@ -163,8 +163,7 @@ function pickRider(next: (id: string) => void, heading: string, back: () => void
   };
   draw();
   on(d, '[data-back]', () => {
-    view.showroom = null;
-    view.clear();
+    view.exitShowroom();
     if (attract) view.load(attract, 0, false);
     back();
   });
@@ -215,7 +214,7 @@ function locker(riderId: string, back: () => void): void {
 
 function circuit(riderId: string): void {
   const r = riderById(riderId);
-  view.showroom = null;
+  view.exitShowroom();
   if (attract && view.sim !== attract) view.load(attract, 0, false);
   const next = nextUnlock();
   const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
@@ -255,7 +254,7 @@ function nextUnlock(): string | null {
 
 const quick = { course: 'sunpeak', event: 'race' as EventKind, items: true, bots: 5 };
 function quickPick(riderId: string): void {
-  view.showroom = null;
+  view.exitShowroom();
   if (attract && view.sim !== attract) view.load(attract, 0, false);
   const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
     <div class="title">Quick Race</div>
@@ -284,7 +283,7 @@ function quickPick(riderId: string): void {
 // ------------------------------------------------------------------ Trick Book
 
 function trickBook(riderId: string, back: () => void = title): void {
-  view.showroom = null;
+  view.exitShowroom();
   if (attract && view.sim !== attract) view.load(attract, 0, false);
   const r = riderById(riderId);
   const have = new Set(profile.book[riderId] ?? []);
@@ -406,7 +405,7 @@ function accountModal(after?: () => void): void {
 // ------------------------------------------------------------------ Online
 
 function onlineMenu(): void {
-  view.showroom = null;
+  view.exitShowroom();
   if (attract && view.sim !== attract) view.load(attract, 0, false);
   if (!account.user) {
     accountModal(() => onlineMenu());
@@ -497,6 +496,10 @@ function lobby(): void {
   online.onUpdate = draw;
   online.onClosed = (why) => {
     alertBox(why);
+    race = null;
+    hud.show(false);
+    touchEl?.remove();
+    quietRide();
     onlineMenu();
   };
   online.onStart = (m) => startOnline(m);
@@ -601,7 +604,7 @@ function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, course
   closeScreen();
   topRight.style.display = 'none';
   ver.style.display = 'none';
-  view.showroom = null;
+  view.exitShowroom();
   view.attract = false;
   view.load(sim, me, kind === 'online' || sim.riders.length > 1);
   race = { sim, me, kind, riderId, courseId, event, paused: false, endAt: 0, ended: false, lastCount: 4, newBook: new Set() };
@@ -615,6 +618,7 @@ function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, course
 // ------------------------------------------------------------------ events from the sim
 
 let lastPad = 0;
+let slowmo = 0;
 let lastBump = 0;
 function handleEvent(e: SimEvent): void {
   const R = race;
@@ -712,7 +716,11 @@ function handleEvent(e: SimEvent): void {
       }
       break;
     case 'uberStart':
-      if (mine) say(e.name);
+      if (mine) {
+        say(e.name);
+        // a beat of slow motion to show it off (not online: everyone shares one clock there)
+        if (R.kind !== 'online') slowmo = 0.55;
+      }
       break;
     case 'finish':
       if (mine) {
@@ -742,14 +750,21 @@ function finishSingle(): void {
   const before = { golds: totalGolds(), riderG: riderGolds(R.riderId), pct: bookPct(R.riderId) };
   void before;
   const was = snapshotUnlocks(R.riderId);
+  let newBest = false;
   if (R.kind === 'career') {
     const m = (profile.medals[R.riderId] ??= {});
     const key = `${R.courseId}:${R.event}`;
     if (medal > (m[key] ?? 0)) m[key] = medal;
     const bk = `${R.riderId}:${key}`;
     if (R.event === 'race') {
-      if (me.place <= sim.riders.length && (profile.best[bk] === undefined || me.finishT < profile.best[bk])) profile.best[bk] = me.finishT;
-    } else if (me.score > (profile.best[bk] ?? 0)) profile.best[bk] = me.score;
+      if (profile.best[bk] === undefined || me.finishT < profile.best[bk]) {
+        newBest = profile.best[bk] !== undefined;
+        profile.best[bk] = me.finishT;
+      }
+    } else if (me.score > (profile.best[bk] ?? 0)) {
+      newBest = profile.best[bk] !== undefined;
+      profile.best[bk] = me.score;
+    }
   }
   profile.races++;
   save();
@@ -761,6 +776,7 @@ function finishSingle(): void {
     <div class="hint">${esc(course.name)}${R.kind === 'career' ? ' · World Circuit' : ' · Quick Race'}</div>
     ${R.kind === 'career' ? `<div class="bigmedal" style="color:${medal ? ['', '#e0904a', '#dfe7ee', '#ffcf33'][medal] : '#ff7a9a'}">${medal ? `${medalName[medal]} medal!` : R.event === 'race' ? 'No medal: top 3 next time' : `No medal: ${course.showoff[0].toLocaleString()} for bronze`}</div>` : ''}
     <table>${rows.map((r) => `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(r.name)}</td><td>${R.event === 'race' ? fmtTime(r.finishT) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`).join('')}</table>
+    ${newBest ? `<div class="unlock">⏱️ New personal best!</div>` : ''}
     ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in ${esc(me.rider.name.split(' ')[0])}'s Trick Book (${bookPct(R.riderId)}%)</div>` : ''}
     ${unlocks.map((u) => `<div class="unlock">🔓 ${esc(u)}</div>`).join('')}
     <div class="row" style="margin-top:12px"><button class="btn" data-again><span>Again</span></button><button class="btn ghost" data-next><span>${R.kind === 'career' ? 'Circuit' : 'Menu'}</span></button></div></div>`);
@@ -891,7 +907,8 @@ function frame(now: number): void {
     }
     const sim = R.sim;
     if (!R.paused) {
-      acc += dt;
+      if (slowmo > 0) slowmo -= dt;
+      acc += slowmo > 0 ? dt * 0.4 : dt;
       const mine = readInput();
       let steps = 0;
       while (acc >= STEP && steps < 6) {
@@ -960,12 +977,18 @@ function frame(now: number): void {
 // ------------------------------------------------------------------ boot
 
 window.addEventListener('pointerdown', () => audioInit(), { once: true });
+// a hidden tab pauses a single-player run (it would freeze mid-air anyway)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && race && race.kind !== 'online' && !race.paused && !race.ended && !screenEl) pause();
+});
 window.addEventListener('keydown', () => audioInit(), { once: true });
-void restore().then(drawTopRight);
 title();
+void restore().then(() => {
+  drawTopRight();
+  if (params.get('join')) onlineMenu();
+});
 requestAnimationFrame(frame);
 
 // dev: ?quick=sunpeak&event=race&rider=roxy jumps straight into a run
 if (params.get('quick')) startSingle(params.get('rider') || 'roxy', params.get('quick')!, (params.get('event') as EventKind) || 'race', 'quick');
-if (params.get('join')) onlineMenu();
 (window as unknown as { __sx: unknown }).__sx = { get race() { return race; }, view, profile, online };

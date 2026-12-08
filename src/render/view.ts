@@ -8,6 +8,11 @@ import { mat, RiderModel } from './riderModel';
 const tmp = { x: 0, y: 0, z: 0 };
 const V = new THREE.Vector3();
 const V2 = new THREE.Vector3();
+const Q = new THREE.Quaternion();
+const E = new THREE.Euler();
+const S = new THREE.Vector3();
+const M = new THREE.Matrix4();
+const COL = { snow: new THREE.Color(), boost: new THREE.Color(), rocket: new THREE.Color(0xff7a1a), rail: new THREE.Color(0xffd24a), x: new THREE.Color(), white: new THREE.Color(0xffffff) };
 
 class Particles {
   pts: THREE.Points;
@@ -32,9 +37,16 @@ class Particles {
   spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, c: THREE.Color): void {
     const i = this.next;
     this.next = (this.next + 1) % this.n;
-    this.pos.set([x, y, z], i * 3);
-    this.vel.set([vx, vy, vz], i * 3);
-    this.col.set([c.r, c.g, c.b], i * 3);
+    const k = i * 3;
+    this.pos[k] = x;
+    this.pos[k + 1] = y;
+    this.pos[k + 2] = z;
+    this.vel[k] = vx;
+    this.vel[k + 1] = vy;
+    this.vel[k + 2] = vz;
+    this.col[k] = c.r;
+    this.col[k + 1] = c.g;
+    this.col[k + 2] = c.b;
     this.life[i] = life;
   }
   update(dt: number, grav: number): void {
@@ -138,7 +150,16 @@ export class View {
     if (old !== this.scale) this.resize();
   }
 
+  /** leave the Locker turntable (it must come out of the scene before a course goes in) */
+  exitShowroom(): void {
+    if (this.showroom) this.scene.remove(this.showroom);
+    this.showroom = null;
+    this.showModel?.dispose();
+    this.showModel = null;
+  }
+
   clear(): void {
+    this.exitShowroom();
     if (this.world) {
       this.scene.remove(this.world.group, this.world.skyGroup);
       this.world.group.traverse((o) => {
@@ -157,8 +178,6 @@ export class View {
     this.projMeshes.clear();
     if (this.fall) this.scene.remove(this.fall);
     this.fall = null;
-    if (this.showroom) this.scene.remove(this.showroom);
-    this.showroom = null;
     this.world = null;
     this.sim = null;
   }
@@ -236,8 +255,9 @@ export class View {
     const T = sim.track;
     const th = sim.course.theme;
     for (const f of this.world.animated) f(this.t);
-    const snowC = new THREE.Color(th.snow);
-    const boostC = new THREE.Color(th.accent2);
+    const snowC = COL.snow.set(th.snow);
+    const boostC = COL.boost.set(th.accent2);
+    const camP = this.camera.position;
     // riders
     sim.riders.forEach((r, i) => {
       const rv = this.riders[i];
@@ -245,6 +265,12 @@ export class View {
       const m = rv.model;
       T.world(r.s, r.x, r.y, tmp);
       m.root.position.set(tmp.x, tmp.y, tmp.z);
+      // riders far away are lost in the fog anyway; one right in front of the lens hides the player
+      const d2 = camP.distanceToSquared(m.root.position);
+      const show = i === this.follow || this.attract || (d2 > 6 && d2 < 260 * 260);
+      m.root.visible = show;
+      rv.shadow.visible = show;
+      if (!show) return;
       const yaw = T.yawAt(r.s) - r.head;
       const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(r.s)) : Math.atan(T.gradeAt(r.s)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
       m.root.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -293,10 +319,10 @@ export class View {
       }
       if (r.grind >= 0 && Math.random() < 0.8) {
         T.world(r.s, r.x, r.y, tmp);
-        this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.35, new THREE.Color(0xffd24a));
+        this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.35, COL.rail);
       }
       if (r.boosting || r.rocket > 0 || r.xtreme) {
-        const c = r.rocket > 0 ? new THREE.Color(0xff7a1a) : r.xtreme ? new THREE.Color().setHSL((this.t * 0.6 + i * 0.1) % 1, 1, 0.6) : boostC;
+        const c = r.rocket > 0 ? COL.rocket : r.xtreme ? COL.x.setHSL((this.t * 0.6 + i * 0.1) % 1, 1, 0.6) : boostC;
         for (let j = 0; j < (r.boosting || r.rocket > 0 ? 2 : 1); j++) {
           T.world(r.s - 0.8, r.x + (Math.random() - 0.5) * 0.5, r.y + 0.4 + Math.random() * 0.8, tmp);
           this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.45, c);
@@ -304,9 +330,21 @@ export class View {
       }
     });
     // item boxes spin and vanish while taken
-    for (const b of this.world.boxes) {
-      b.mesh.visible = sim.boxTaken[b.bi][b.k] <= sim.t;
-      b.mesh.rotation.set(this.t * 0.7, this.t * 1.3 + b.k, 0);
+    const gems = this.world.gems;
+    if (gems) {
+      for (const b of this.world.boxes) {
+        const p = this.world.gemPos[b.i];
+        const up = sim.boxTaken[b.bi][b.k] <= sim.t;
+        // a taken gem shrinks away and grows back
+        const left = sim.boxTaken[b.bi][b.k] - sim.t;
+        const sc = up ? 1 : Math.max(0, 1 - left / 0.3) * 0;
+        Q.setFromEuler(E.set(0, this.t * 1.6 + b.k, 0.3));
+        S.setScalar(sc + Math.sin(this.t * 4 + b.i) * 0.06 * (up ? 1 : 0));
+        V.set(p.x, p.y + Math.sin(this.t * 2.5 + b.i) * 0.25, p.z);
+        M.compose(V, Q, S);
+        gems.setMatrixAt(b.i, M);
+      }
+      gems.instanceMatrix.needsUpdate = true;
     }
     this.drawProjectiles(sim);
     this.spray.update(dt, 9);
@@ -357,7 +395,7 @@ export class View {
       if (p.kind === 'avalanche') {
         m.scale.setScalar(p.r);
         m.rotation.x += 0.15;
-        if (Math.random() < 0.7) this.spray.spawn(tmp.x, tmp.y - p.r, tmp.z, (Math.random() - 0.5) * 8, 4 + Math.random() * 4, (Math.random() - 0.5) * 8, 0.8, new THREE.Color(0xffffff));
+        if (Math.random() < 0.7) this.spray.spawn(tmp.x, tmp.y - p.r, tmp.z, (Math.random() - 0.5) * 8, 4 + Math.random() * 4, (Math.random() - 0.5) * 8, 0.8, COL.white);
       } else if (p.kind === 'yeti') {
         // leaps in from the side
         const k = Math.max(0, Math.min(1, 1 - p.ttl / 1.6));
@@ -421,6 +459,7 @@ export class View {
   showRider(riderId: string, outfit: number, gear: string, accent = 0xff3b6b): void {
     if (!this.showroom) {
       this.clear();
+      this.attract = false;
       const g = new THREE.Group();
       const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.3, 24), mat(0xf2f6ff));
       floor.position.y = -0.15;

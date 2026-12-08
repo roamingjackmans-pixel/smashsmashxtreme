@@ -14,6 +14,11 @@ export interface Seat {
   gear: string;
   online: boolean;
 }
+interface RoomView {
+  code: string;
+  host: string;
+  players: { userId: string; name: string; chars: { charId: string; name: string; cls: string; level: number }[]; online: boolean }[];
+}
 export interface RoomCfg {
   course: string;
   event: EventKind;
@@ -75,9 +80,8 @@ export class Online {
       socket.once('connect', () => res());
       socket.once('connect_error', (e) => rej(new Error(e.message || 'Could not reach the server.')));
     });
-    socket.on('room:update', (v: { code: string; host: string; players: { userId: string; name: string; chars: { charId: string; name: string; cls: string; level: number }[]; online: boolean }[] }) => {
-      this.code = v.code;
-      this.seats = v.players.map((p) => ({ userId: p.userId, name: p.name, riderId: p.chars[0]?.charId || 'roxy', gear: p.chars[0]?.cls || '', outfit: p.chars[0]?.level ?? 0, online: p.online }));
+    socket.on('room:update', (v: RoomView) => {
+      this.view(v);
       this.onUpdate();
     });
     socket.on('room:closed', (m: { reason: string }) => {
@@ -89,21 +93,26 @@ export class Online {
     socket.on('guest:msg', (m: { from: string; msg: Msg }) => this.fromGuest(m.from, m.msg));
   }
 
+  private view(v: RoomView): void {
+    this.code = v.code;
+    this.seats = v.players.map((p) => ({ userId: p.userId, name: p.name, riderId: p.chars[0]?.charId || 'roxy', gear: p.chars[0]?.cls || '', outfit: p.chars[0]?.level ?? 0, online: p.online }));
+  }
+
   private chars(riderId: string, outfit: number, gear: string, name: string) {
     return [{ charId: riderId, name, cls: gear, level: outfit }];
   }
 
   async hostRoom(riderId: string, outfit: number, gear: string, name: string): Promise<void> {
     await this.connect();
-    const r = await this.ack<{ room: { code: string; host: string } }>('host:create', { chars: this.chars(riderId, outfit, gear, name) });
-    this.code = r.room.code;
+    const r = await this.ack<{ room: RoomView }>('host:create', { chars: this.chars(riderId, outfit, gear, name) });
+    this.view(r.room);
     this.host = true;
     this.me = r.room.host;
   }
   async join(code: string, riderId: string, outfit: number, gear: string, name: string): Promise<void> {
     await this.connect();
-    const r = await this.ack<{ room: { code: string; host: string } }>('room:join', { code, chars: this.chars(riderId, outfit, gear, name) });
-    this.code = r.room.code;
+    const r = await this.ack<{ room: RoomView }>('room:join', { code, chars: this.chars(riderId, outfit, gear, name) });
+    this.view(r.room);
     this.host = false;
   }
   setRider(riderId: string, outfit: number, gear: string, name: string): void {
