@@ -177,8 +177,8 @@ export class Hud {
   hints(pad: boolean): void {
     const k = this.el.querySelector('.keys') as HTMLElement;
     k.textContent = pad
-      ? 'Steer/spin: stick · Tuck/flip: stick up/down · Jump A (hold) · Grabs LB RB LT RT · Boost X · Item B · Shove Y · Uber: XTREME + X + grab · Start pause'
-      : 'Steer/spin A D · Tuck/flip W S · Jump Space (hold) · Grabs J K L I · Boost Shift · Item E · Shove F · Uber: XTREME + Shift + grab · Esc pause';
+      ? 'Stick: carve / spin / flip · A: crouch + jump (wind up with the stick) · Grabs LB RB LT RT (+X tweak) · Boost X · Item B · Shove Y · Uber: XTREME, hold X + L1/R1/L2/R2/L1+L2/R1+R2 · Start pause'
+      : 'A D / W S: carve, spin, flip · Space: crouch + jump (wind up with A D W S) · Grabs J K L I (+Shift tweak) · Boost Shift · Item E · Shove F · Uber: XTREME, hold Shift + grab · Esc pause';
   }
   show(on: boolean): void {
     this.el.style.display = on ? '' : 'none';

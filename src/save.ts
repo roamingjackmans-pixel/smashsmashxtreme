@@ -2,7 +2,7 @@
 // localStorage, and in the cloud (Shoallhell account, game id `sx`) when signed in.
 import { COURSES } from './data/courses';
 import { defaultGear, GEAR } from './data/gear';
-import { RIDERS, riderById, type Outfit } from './data/riders';
+import { RIDERS, riderById, STAT_KEYS, type Outfit, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
 
 export interface Profile {
@@ -12,6 +12,8 @@ export interface Profile {
   best: Record<string, number>;
   book: Record<string, string[]>;
   gear: Record<string, { gear: string; outfit: number }>;
+  /** stat points each rider has spent (earned from their medals) */
+  upgrades: Record<string, Partial<Stats>>;
   rider: string;
   settings: { music: number; sfx: number; voice: boolean };
   updated: number;
@@ -21,7 +23,7 @@ export interface Profile {
 const KEY = 'smashsmashxtreme.save';
 
 export function freshProfile(): Profile {
-  return { v: 1, medals: {}, best: {}, book: {}, gear: {}, rider: 'roxy', settings: { music: 0.55, sfx: 0.8, voice: true }, updated: 0, races: 0 };
+  return { v: 1, medals: {}, best: {}, book: {}, gear: {}, upgrades: {}, rider: 'roxy', settings: { music: 0.55, sfx: 0.8, voice: true }, updated: 0, races: 0 };
 }
 
 export let profile: Profile = load();
@@ -65,6 +67,7 @@ export function mergeProfiles(a: Profile, b: Profile): Profile {
   for (const [k, v] of Object.entries(b.best)) out.best[k] = k.endsWith(':race') ? Math.min(out.best[k] ?? Infinity, v) : Math.max(out.best[k] ?? 0, v);
   for (const src of [a, b]) for (const [r, list] of Object.entries(src.book)) out.book[r] = [...new Set([...(out.book[r] ?? []), ...list])];
   out.races = Math.max(a.races, b.races);
+  out.upgrades = { ...(b.upgrades ?? {}), ...(a.upgrades ?? {}) };
   return out;
 }
 
@@ -103,6 +106,25 @@ export function loadout(riderId: string): { gear: string; outfit: number } {
   const gear = g && gearUnlocked(g.gear) && GEAR.find((x) => x.id === g.gear)?.discipline === r.discipline ? g.gear : defaultGear(r.discipline);
   const outfit = g && r.outfits[g.outfit] && outfitUnlocked(riderId, r.outfits[g.outfit]) ? g.outfit : 0;
   return { gear, outfit };
+}
+/** upgrade points: every medal a rider holds is worth its colour (bronze 1, silver 2, gold 3), up to 18 */
+export const MAX_PER_STAT = 3;
+export function upgradePoints(riderId: string): { earned: number; spent: number; left: number } {
+  const earned = Object.values(profile.medals[riderId] ?? {}).reduce((a, b) => a + b, 0);
+  const spent = Object.values(profile.upgrades[riderId] ?? {}).reduce((a, b) => a + (b ?? 0), 0);
+  return { earned, spent, left: Math.max(0, earned - spent) };
+}
+export function upgrades(riderId: string): Partial<Stats> {
+  // never more spent than earned (an older or merged save could disagree)
+  const up = { ...(profile.upgrades[riderId] ?? {}) };
+  let over = Object.values(up).reduce((a, b) => a + (b ?? 0), 0) - upgradePoints(riderId).earned;
+  for (const k of [...STAT_KEYS].reverse()) {
+    while (over > 0 && (up[k] ?? 0) > 0) {
+      up[k] = (up[k] ?? 0) - 1;
+      over--;
+    }
+  }
+  return up;
 }
 export function allRiders() {
   return RIDERS;

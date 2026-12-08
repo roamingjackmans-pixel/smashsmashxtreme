@@ -3,8 +3,8 @@
 // moved by network snapshots (net/online.ts).
 import type { Course, EventKind } from '../data/courses';
 import { withGear } from '../data/gear';
-import { riderById, type Rider, type Stats } from '../data/riders';
-import { GRAB_NAMES, GRAB_POINTS, spinPoints, XTREME } from '../data/tricks';
+import { riderById, UBER_BITS, type Rider, type Stats } from '../data/riders';
+import { GRAB_NAMES, GRAB_POINTS, resolveGrab, spinPoints, XTREME } from '../data/tricks';
 import { Track, rng, WALL } from './track';
 
 export interface Input {
@@ -61,6 +61,21 @@ export interface RState {
   grab: number;
   grabsUsed: number[];
   grabTime: number;
+  /** boost pressed while holding a grab: a tweak */
+  tweak: boolean;
+  tweakTime: number;
+  /** the grab buttons last step (a grab started while boost was held, in XTREME, is an Uber) */
+  grabIn: number;
+  /** an Uber is being asked for: a moment to let the second button of a pair land (-1 = not waiting) */
+  uberWait: number;
+  /** crouched for a jump: where the stick is pointing (wind-up) */
+  chSpin: number;
+  chFlip: number;
+  /** this jump was chambered: 0 no, 1 for spins, 2 for flips; and which way */
+  chamber: number;
+  chDir: number;
+  /** a flip-chambered jump: the stick only twists the body a little (presentation) */
+  twist: number;
   uber: number;
   uberT: number;
   uberUsed: boolean;
@@ -100,7 +115,7 @@ export interface RState {
   /** interpolation targets for remote riders */
   net?: { t: number; s: number; x: number; y: number; head: number; v: number }[];
   /** bot brain memory */
-  brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: boolean; targetX: number; itemWait: number };
+  brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: number; tweakAt: number; targetX: number; itemWait: number };
 }
 
 export interface Proj {
@@ -144,9 +159,24 @@ export interface Entrant {
   bot: boolean;
   owner?: string;
   skill?: number;
+  /** the rider's spent upgrade points (only for the riders this game simulates) */
+  up?: Partial<Stats>;
 }
 
 const G_AIR = 15;
+
+/**
+ * Spin and flip speeds (radians a second) for a chambered jump; an unchambered one gets half. A starting rider with
+ * the rental board is slow; the best rider with the best gear (Tricks 12) reaches about 80% of the old speeds.
+ */
+export function airRates(r: { stats: Stats }): { spin: number; flip: number } {
+  const tr = r.stats.tricks;
+  return { spin: 3.2 + tr * 0.55, flip: 2.6 + tr * 0.36 };
+}
+/** how much of a jump's lift a rider gets: a little for the low-Air starters, the full jump with Air 12 */
+export function airScale(st: Stats): number {
+  return 0.55 + st.air * 0.04;
+}
 const STAT = (s: Stats, k: keyof Stats) => s[k];
 
 export class Sim {
@@ -195,7 +225,7 @@ export class Sim {
         name: e.name,
         outfit: e.outfit,
         gear: e.gear,
-        stats: withGear(rider.stats, e.gear),
+        stats: withGear(rider.stats, e.gear, e.up),
         local: e.local,
         human: e.human,
         bot: e.bot,
@@ -219,6 +249,15 @@ export class Sim {
         grab: 0,
         grabsUsed: [],
         grabTime: 0,
+        tweak: false,
+        tweakTime: 0,
+        grabIn: 0,
+        uberWait: -1,
+        chSpin: 0,
+        chFlip: 0,
+        chamber: 0,
+        chDir: 0,
+        twist: 0,
         uber: -1,
         uberT: 0,
         uberUsed: false,
@@ -253,7 +292,7 @@ export class Sim {
         jumpWas: false,
         itemWas: false,
         shoveWas: false,
-        brain: { plan: 0, spinDir: 1, flipDir: 0, grab: 1, uber: false, targetX: x, itemWait: 0 },
+        brain: { plan: 0, spinDir: 1, flipDir: 0, grab: 1, uber: -1, tweakAt: 99, targetX: x, itemWait: 0 },
       });
     });
     void n;
@@ -346,7 +385,8 @@ export class Sim {
     }
 
     // boost
-    const wantBoost = inp.boost && r.uber < 0 && !(inp.grabs && !r.grounded);
+    // boost works on the snow and on rails; in the air the button tweaks grabs and starts Ubers
+    const wantBoost = inp.boost && r.uber < 0 && (r.grounded || r.grind >= 0);
     r.boosting = false;
     let boostAcc = 0;
     if (wantBoost && (r.xtreme || r.boost > 0.01) && r.spinout <= 0) {
@@ -428,8 +468,9 @@ export class Sim {
     const T = this.track;
     const st = r.stats;
     const grade = T.gradeAt(r.s);
-    const tuck = inp.up > 0.3 && Math.abs(inp.steer) < 0.5;
-    const brake = inp.up < -0.3;
+    const charging = inp.jump && r.charge > 0.05;
+    const tuck = !charging && inp.up > 0.3 && Math.abs(inp.steer) < 0.5;
+    const brake = !charging && inp.up < -0.3;
     // the pull of the slope against drag that tops out near vmax on an average slope
     const pull = 9.8 * grade * 1.7;
     const drag = (9.8 * 0.21 * 1.7 + 2) / (vmax * vmax);
@@ -439,7 +480,15 @@ export class Sim {
     if (r.stumble > 0) acc -= 8;
     // carving scrubs speed: less for a good edger
     const turnRate = 1.25 + STAT(st, 'edge') * 0.2 + (r.rider.discipline === 'ski' ? 0.25 : 0);
-    const steer = r.spinout > 0 ? Math.sin(this.t * 20) : inp.steer;
+    // crouched for a jump you barely turn: the stick winds you up instead
+    const steer = r.spinout > 0 ? Math.sin(this.t * 20) : charging ? inp.steer * 0.18 : inp.steer;
+    if (charging) {
+      r.chSpin += (inp.steer - r.chSpin) * Math.min(1, dt * 7);
+      r.chFlip += (inp.up - r.chFlip) * Math.min(1, dt * 7);
+    } else if (!inp.jump) {
+      r.chSpin *= Math.max(0, 1 - dt * 6);
+      r.chFlip *= Math.max(0, 1 - dt * 6);
+    }
     r.head += steer * turnRate * dt;
     // the board settles back toward the fall line
     r.head -= r.head * (inp.steer === 0 ? 2.2 : 0.6) * dt;
@@ -451,9 +500,12 @@ export class Sim {
 
     // a pre-wound jump: crouch while holding, pop on release
     let pop = 0;
+    const airK = airScale(st);
+    let charged = 0;
     if (inp.jump) r.charge = Math.min(1, r.charge + dt * 1.8);
     else if (r.jumpWas && r.charge > 0) {
-      pop = (4 + r.charge * 6) * (0.8 + STAT(st, 'air') * 0.04);
+      pop = (3.5 + r.charge * 5.5) * airK;
+      charged = r.charge;
       r.charge = 0;
     }
     r.jumpWas = inp.jump;
@@ -467,17 +519,38 @@ export class Sim {
     // the ground falls away faster than gravity can follow (a ramp lip, a crest): we fly
     const follow = prevY + r.vy * dt - 0.5 * G_AIR * dt * dt;
     if (pop > 0 || gy < follow - 0.12) {
+      // still crouched at the lip: it counts as letting go right there
+      if (pop === 0 && inp.jump && r.charge > 0.2) {
+        pop = (3.5 + r.charge * 5.5) * airK;
+        charged = r.charge;
+        r.charge = 0;
+      }
       r.grounded = false;
-      r.vy = (pop > 0 ? Math.max(r.vy, gvy * 0.6) + pop : r.vy) * (r.vy > 0 ? 0.85 + STAT(st, 'air') * 0.04 : 1);
+      const lift = pop > 0 ? Math.max(r.vy, gvy * 0.6) + pop : r.vy;
+      r.vy = lift > 0 ? lift * airK : lift;
       r.y = Math.max(prevY, gy);
       this.takeOff(r);
+      // a chambered jump: wound up with the stick while crouched
+      if (charged > 0.25 && Math.max(Math.abs(r.chFlip), Math.abs(r.chSpin)) > 0.5) {
+        const rates = airRates(r);
+        if (Math.abs(r.chFlip) >= Math.abs(r.chSpin)) {
+          r.chamber = 2;
+          r.chDir = Math.sign(r.chFlip);
+          r.flipV = r.chDir * rates.flip;
+        } else {
+          r.chamber = 1;
+          r.chDir = Math.sign(r.chSpin);
+          r.spinV = r.chDir * rates.spin;
+        }
+      }
+      r.chSpin = r.chFlip = 0;
       this.emit({ t: 'jump', r: r.idx });
       return;
     }
     r.y = gy;
     r.vy = gvy;
-    // rails: hop on if you jump next to one
-    if (inp.jump) this.tryRail(r, true);
+    // rails: ride onto one's low start, or hop on if you jump next to one
+    if (T.rails.length) this.tryRail(r, true, inp.jump);
     void w;
   }
 
@@ -493,13 +566,19 @@ export class Sim {
     r.uber = -1;
     r.uberT = 0;
     r.uberUsed = false;
+    r.tweak = false;
+    r.tweakTime = 0;
+    r.chamber = 0;
+    r.chDir = 0;
+    r.twist = 0;
+    r.uberWait = -1;
   }
 
   private rideAir(r: RState, inp: Input, dt: number, w: number): void {
     const T = this.track;
     const st = r.stats;
     r.airT += dt;
-    const floaty = 1.08 - STAT(st, 'air') * 0.022;
+    const floaty = 1.12 - STAT(st, 'air') * 0.02;
     r.vy -= G_AIR * floaty * dt;
     r.s += r.v * Math.cos(r.head) * dt;
     r.x += (r.v * Math.sin(r.head) + inp.steer * (r.uber >= 0 ? 0 : 1.5)) * dt;
@@ -507,21 +586,45 @@ export class Sim {
     r.y += r.vy * dt;
     r.head -= r.head * 1.2 * dt;
 
-    // uber: XTREME + boost + a grab button
+    // uber: XTREME lit, boost held, then a grab button
     const tr = STAT(st, 'tricks');
-    if (r.xtreme && r.uber < 0 && !r.uberUsed && inp.boost && inp.grabs) {
-      const bit = inp.grabs & 1 ? 0 : inp.grabs & 2 ? 1 : inp.grabs & 4 ? 2 : 3;
-      r.uber = bit;
-      r.uberT = 0;
-      r.uberUsed = true;
-      this.emit({ t: 'uberStart', r: r.idx, name: r.rider.ubers[bit].name });
+    const g = resolveGrab(inp.grabs);
+    const grabStarted = g !== 0 && r.grabIn === 0;
+    r.grabIn = g;
+    if (r.xtreme && r.uber < 0 && !r.uberUsed && inp.boost && grabStarted && r.uberWait < 0) r.uberWait = 0.1;
+    if (r.uberWait >= 0) {
+      r.uberWait -= dt;
+      if (r.uberWait < 0) {
+        // X + L1, R1, L2, R2, L1+L2 or R1+R2 (L1+R1 and L2+R2 stay grabs)
+        const b = inp.grabs & 15;
+        const slot = (b & 5) === 5 && !(b & 10) ? 4 : (b & 10) === 10 && !(b & 5) ? 5 : UBER_BITS.indexOf(b);
+        if (slot >= 0 && slot < 6 && r.rider.ubers[slot]) {
+          r.uber = slot;
+          r.uberT = 0;
+          r.uberUsed = true;
+          r.grab = 0;
+          r.grabsUsed = [];
+          this.emit({ t: 'uberStart', r: r.idx, name: r.rider.ubers[slot].name });
+        }
+      }
     }
     if (r.uber >= 0) {
       r.uberT += dt * (0.85 + tr * 0.03);
     } else {
+      // how fast: the rider's tricks stat, and whether the jump was chambered
+      const rates = airRates(r);
+      let spinRate = rates.spin;
+      let flipRate = rates.flip;
+      if (r.chamber === 2) spinRate = 0;
+      else if (r.chamber === 1) flipRate *= 0.35;
+      else {
+        spinRate *= 0.5;
+        flipRate *= 0.5;
+      }
+      // after a flip wind-up the stick only twists the body a little
+      r.twist += ((r.chamber === 2 ? inp.steer * 0.55 : 0) - r.twist) * Math.min(1, dt * 6);
       // spins: hold left/right; let go and it finishes to the next half turn
-      const spinRate = 5 + tr * 0.6;
-      if (Math.abs(inp.steer) > 0.3) {
+      if (spinRate > 0 && Math.abs(inp.steer) > 0.3) {
         r.spinV = Math.sign(inp.steer) * spinRate;
         r.spinHeld = true;
       } else if (r.spinHeld) {
@@ -537,8 +640,8 @@ export class Sim {
           } else r.spin = next;
         } else r.spin = next;
       }
+      if (r.spinV !== 0 && !r.spinHeld) r.spinV = Math.sign(r.spinV) * Math.max(spinRate, rates.spin * 0.5);
       // flips: hold up (front) or down (back); let go and it finishes the turn
-      const flipRate = 4 + tr * 0.38;
       if (Math.abs(inp.up) > 0.5) {
         r.flipV = Math.sign(inp.up) * flipRate;
         r.flipHeld = true;
@@ -553,11 +656,13 @@ export class Sim {
           } else r.flip = next;
         } else r.flip = next;
       }
-      // grabs
-      r.grab = inp.grabs & 15;
+      // grabs, and X / boost while holding one tweaks it (not while an Uber is being called)
+      r.grab = r.uberWait >= 0 ? 0 : g;
+      r.tweak = r.grab !== 0 && inp.boost;
       if (r.grab) {
         if (!r.grabsUsed.includes(r.grab)) r.grabsUsed.push(r.grab);
         r.grabTime += dt;
+        if (r.tweak) r.tweakTime += dt;
       }
     }
     // rails catch you on the way down
@@ -569,16 +674,26 @@ export class Sim {
     void w;
   }
 
-  private tryRail(r: RState, fromGround: boolean): void {
+  /** onto a rail: ride onto its low start, jump next to it, or come down on it. A rail never knocks you over: if you
+   * would not land cleanly (mid-spin, mid-Uber) you just pass by it. */
+  private tryRail(r: RState, fromGround: boolean, jumping = false): void {
     const T = this.track;
     for (let i = 0; i < T.rails.length; i++) {
       const rl = T.rails[i];
-      if (r.s < rl.s0 || r.s > rl.s1 - 3) continue;
+      if (r.s < rl.s0 || r.s > rl.s1 - 4) continue;
       const rx = T.railX(rl, r.s);
-      if (Math.abs(rx - r.x) > 1.1) continue;
-      const ry = T.baseY(r.s, rx) + rl.h;
-      if (fromGround || (r.y < ry + 1.0 && r.y > ry - 0.8)) {
-        if (!fromGround) this.land(r, ry, true);
+      if (Math.abs(rx - r.x) > (fromGround ? 1.0 : 1.6)) continue;
+      const ry = T.railY(rl, r.s);
+      const onStart = r.s - rl.s0 < 6;
+      if (fromGround ? onStart || jumping : r.y < ry + 1.4 && r.y > ry - 1.0) {
+        if (!fromGround) {
+          const tol = 0.5 + STAT(r.stats, 'stability') * 0.045;
+          const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
+          const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
+          const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time;
+          if (spinErr > tol || flipErr > tol || uberUnfinished || r.spinV !== 0 || r.flipV !== 0) continue;
+          this.land(r, ry, true);
+        }
         if (r.crash > 0) return;
         r.grind = i;
         r.grindT = 0;
@@ -600,7 +715,7 @@ export class Sim {
     r.v = Math.min(vmax + 4, r.v + (9.8 * grade * 1.4 + boostAcc * 0.5 - 1) * dt);
     r.s += r.v * dt;
     r.x = T.railX(rl, r.s);
-    r.y = T.baseY(r.s, r.x) + rl.h;
+    r.y = T.railY(rl, r.s);
     r.lean = Math.sin(this.t * 9) * 0.25 + inp.steer * 0.5;
     // grinding builds boost and points
     r.boost = Math.min(1, r.boost + dt * 0.18);
@@ -627,7 +742,7 @@ export class Sim {
     const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
     const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
     const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time;
-    const grabbing = r.grab !== 0 && STAT(st, 'stability') < 7;
+    const grabbing = !onRail && r.grab !== 0 && STAT(st, 'stability') < 7;
     const bad = spinErr > tol || flipErr > tol * 1.1 || uberUnfinished || grabbing;
     r.y = gy;
     r.grounded = !onRail;
@@ -665,12 +780,17 @@ export class Sim {
       book.push(`s${Math.min(1440, spinDeg)}`);
       if (r.fromRail) book.push('r-spin');
     }
-    for (const g of r.grabsUsed) {
-      parts.push(GRAB_NAMES[r.rider.discipline][g] ?? 'Grab');
+    const tweaked = r.tweakTime > 0.15;
+    r.grabsUsed.forEach((g, i) => {
+      parts.push(`${tweaked && i === r.grabsUsed.length - 1 ? 'Tweaked ' : ''}${GRAB_NAMES[r.rider.discipline][g] ?? 'Grab'}`);
       pts += GRAB_POINTS[g] ?? 150;
       book.push(`g${g}`);
-    }
+    });
     pts += Math.round(r.grabTime * 260);
+    if (tweaked) {
+      pts += 250 + Math.round(r.tweakTime * 500);
+      book.push('g-tweak');
+    }
     r.fromRail = false;
     if (pts > 0 && r.airT > 0.25) {
       pts = Math.round(pts * (1 + r.stats.tricks * 0.03));
@@ -680,6 +800,9 @@ export class Sim {
     r.spinV = r.flipV = 0;
     r.grab = 0;
     r.uber = -1;
+    r.tweak = false;
+    r.twist = 0;
+    r.chamber = 0;
     this.emit({ t: 'land', r: r.idx, hard });
   }
 

@@ -152,21 +152,20 @@ export class Track {
         s += 110 + R() * 40;
       } else if (r < (show ? 0.82 : 0.66)) {
         // rails
-        const len = 26 + R() * 30;
-        const cx = (R() * 2 - 1) * (w * 0.5);
+        const len = 60 + R() * 50;
+        const cx = (R() * 2 - 1) * (w * 0.45);
         const drift = (R() * 2 - 1) * 4;
         this.rails.push({ s0: s, s1: s + len, x0: cx, x1: cx + drift, h: 0.9 + R() * 0.5 });
-        if (R() < 0.5) this.rails.push({ s0: s + 4, s1: s + len - 4, x0: cx + 6, x1: cx + drift + 6, h: 0.9 + R() * 0.4 });
+        const side = cx > 0 ? -6 : 6;
+        if (R() < 0.5) this.rails.push({ s0: s + 4, s1: s + len - 6, x0: cx + side, x1: cx + drift + side, h: 0.9 + R() * 0.4 });
         s += len + 25 + R() * 20;
       } else if (r < 0.8) {
         this.pads.push({ s, x: (R() * 2 - 1) * w * 0.6 });
         if (R() < 0.5) this.pads.push({ s: s + 12, x: (R() * 2 - 1) * w * 0.6 });
         s += 35 + R() * 20;
       } else {
-        // hazards: a rock garden or a lone tree
-        const k = 1 + Math.floor(R() * 3);
-        for (let i = 0; i < k; i++) this.hazards.push({ s: s + i * 7 + R() * 5, x: (R() * 2 - 1) * (w - 2), r: 1.1 + R() * 0.8, kind: Math.floor(R() * 2) });
-        s += 40 + R() * 25;
+        // open snow: nothing in the way (no rocks or mounds on the course)
+        s += 30 + R() * 25;
       }
     }
     // a run of boost pads to the finish
@@ -243,6 +242,15 @@ export class Track {
     out.x = cx - Math.cos(yaw) * x;
     out.y = y;
     out.z = cz + Math.sin(yaw) * x;
+  }
+  /** a rail rises from the snow over its first 7 m, so you can ride straight onto it */
+  railH(r: Rail, s: number): number {
+    const k = Math.max(0, Math.min(1, (s - r.s0) / 7));
+    return 0.12 + (r.h - 0.12) * k;
+  }
+  railY(r: Rail, s: number): number {
+    const x = this.railX(r, s);
+    return this.baseY(s, x) + this.railH(r, s);
   }
   railX(r: Rail, s: number): number {
     return r.x0 + ((s - r.s0) / (r.s1 - r.s0)) * (r.x1 - r.x0);

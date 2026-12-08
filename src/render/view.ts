@@ -113,6 +113,8 @@ export class View {
   attract = false;
   showroom: THREE.Group | null = null;
   showModel: RiderModel | null = null;
+  /** dev: hold a grab / tweak / Uber on the Locker turntable (window.__sx.view.showPose = { grab: 3, tweak: true }) */
+  showPose: { angle?: number; grab?: number; tweak?: boolean; uber?: import('../data/riders').Uber; uberT?: number } | null = null;
   scale = 1;
   private frameTimes: number[] = [];
   private t = 0;
@@ -279,11 +281,18 @@ export class View {
         {
           grounded: r.grounded,
           crouch: r.charge,
+          chSpin: r.chSpin,
+          chFlip: r.chFlip,
           lean: r.lean,
-          tuck: r.grounded && r.v > 20 && Math.abs(r.lean) < 0.2 && !r.boosting,
+          speed: r.v,
+          tuck: r.grounded && r.v > 20 && Math.abs(r.lean) < 0.2 && !r.boosting && r.charge < 0.05,
           spin: r.spin,
           flip: r.flip,
+          twist: r.twist,
+          spinning: r.spinV !== 0,
+          flipping: r.flipV !== 0,
           grab: r.grab,
+          tweak: r.tweak,
           uber,
           uberT: r.uberT,
           tumble: r.tumble,
@@ -498,9 +507,11 @@ export class View {
     cam.fov = 50;
     cam.updateProjectionMatrix();
     if (m) {
-      m.root.rotation.y = this.t * 0.6;
+      m.root.rotation.y = this.showPose?.angle ?? this.t * 0.6;
       const tr = Math.sin(this.t * 0.8);
-      m.pose({ grounded: true, crouch: 0.2 + Math.max(0, tr) * 0.2, lean: Math.sin(this.t * 1.3) * 0.4, tuck: false, spin: 0, flip: 0, grab: 0, uber: null, uberT: 0, tumble: 0, crashing: false, grinding: false, boosting: false, t: this.t }, dt);
+      const P = this.showPose;
+      m.pose({ grounded: !P, crouch: 0, lean: P ? 0 : Math.sin(this.t * 1.3) * 0.4, speed: 12, tuck: false, spin: 0, flip: 0, grab: P?.grab ?? 0, tweak: P?.tweak ?? false, uber: P?.uber ?? null, uberT: P?.uberT ?? 0, tumble: 0, crashing: false, grinding: false, boosting: false, t: this.t }, dt);
+      void tr;
       m.root.position.y = 0.02;
     }
     this.renderer.render(this.scene, cam);

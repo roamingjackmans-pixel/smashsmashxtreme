@@ -11,7 +11,7 @@ import { padNav } from './ui/padnav';
 import { account, forgot, onAccount, resetPassword, restore, signIn, signOut } from './net/api';
 import { interpolateRemote, Online, type Result, type StartMsg } from './net/online';
 import { View } from './render/view';
-import { bookPct, courseUnlocked, gearUnlocked, loadout, outfitUnlocked, profile, riderGolds, riderUnlocked, save, totalGolds } from './save';
+import { bookPct, courseUnlocked, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades } from './save';
 import { fmtTime, Hud } from './ui/hud';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -150,7 +150,7 @@ function pickRider(next: (id: string) => void, heading: string, back: () => void
       <p style="font-size:14px">${esc(r.bio)}</p>
       ${STAT_KEYS.map((k) => {
         const base = r.stats[k];
-        const plus = (g?.bonus[k] ?? 0) as number;
+        const plus = ((g?.bonus[k] ?? 0) as number) + (upgrades(sel)[k] ?? 0);
         return `<div class="stat"><span>${STAT_NAMES[k]}</span><div class="bar"><b style="width:${Math.min(100, ((base + plus) / 12) * 100)}%"></b><i style="width:${(base / 12) * 100}%"></i></div><span>${base}${plus ? `<span style="color:var(--yellow)">+${plus}</span>` : ''}</span></div>`;
       }).join('')}
       <div class="hint" style="margin-top:6px">${esc(g?.name ?? '')} · ${esc(r.outfits[lo.outfit].name)} outfit · Trick Book ${bookPct(sel)}%</div>`;
@@ -187,7 +187,8 @@ function locker(riderId: string, back: () => void): void {
   const r = riderById(riderId);
   const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
     <div class="title">Locker: <em>${esc(r.name)}</em></div>
-    <div class="split"><div class="panel" id="gear"></div><div class="spacer"></div><div class="panel" id="outfits"></div></div>`, false);
+    <div class="split"><div class="panel" id="gear"></div><div class="spacer"></div><div class="panel" id="outfits"></div></div>
+    <div class="panel" id="ups" style="width:min(760px,96vw);margin-top:10px"></div>`, false);
   const draw = () => {
     const lo = loadout(riderId);
     view.showRider(riderId, lo.outfit, lo.gear);
@@ -201,6 +202,24 @@ function locker(riderId: string, back: () => void): void {
       const need = o.need.kind === 'free' ? '' : o.need.kind === 'golds' ? `${o.need.n} golds with ${r.name.split(' ')[0]}` : o.need.kind === 'book' ? `${o.need.pct}% of ${r.name.split(' ')[0]}'s Trick Book` : `every gold with ${r.name.split(' ')[0]}`;
       return `<div class="seat" style="${i === lo.outfit ? 'outline:2px solid var(--yellow)' : ''}"><span class="medal" style="background:${hex(o.jacket)};border:3px solid ${hex(o.accent)}"></span><div class="who">${esc(o.name)}<div class="hint" style="font-weight:400">${un ? 'Unlocked' : '🔒 ' + esc(need)}</div></div>${un && i !== lo.outfit ? `<button class="smallbtn alt" data-o="${i}">Wear</button>` : ''}</div>`;
     }).join('');
+    const pts = upgradePoints(riderId);
+    const up = upgrades(riderId);
+    d.querySelector('#ups')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Upgrades: <span style="color:var(--yellow)">${pts.left}</span> point${pts.left === 1 ? '' : 's'} to spend</h3><span class="hint">Medals with ${esc(r.name.split(' ')[0])} earn points: bronze 1, silver 2, gold 3 (${pts.earned}/18)</span></div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">${STAT_KEYS.map((k) => `<div class="seat"><span class="who">${STAT_NAMES[k]} ${r.stats[k]}${up[k] ? `<span style="color:var(--yellow)"> +${up[k]}</span>` : ''}</span><button class="smallbtn" data-up="${k}" ${pts.left > 0 && (up[k] ?? 0) < MAX_PER_STAT && r.stats[k] + (up[k] ?? 0) < 12 ? '' : 'disabled'}>+</button></div>`).join('')}</div>
+      ${pts.spent ? '<button class="smallbtn alt" data-reset style="margin-top:6px">Take the points back</button>' : ''}`;
+    on(d, '[data-up]', (el) => {
+      const k = el.dataset.up as keyof typeof STAT_NAMES;
+      const cur = upgrades(riderId);
+      cur[k] = (cur[k] ?? 0) + 1;
+      profile.upgrades[riderId] = cur;
+      save();
+      draw();
+    });
+    on(d, '[data-reset]', () => {
+      profile.upgrades[riderId] = {};
+      save();
+      draw();
+    });
     on(d, '[data-g]', (el) => {
       profile.gear[riderId] = { ...loadout(riderId), gear: el.dataset.g! };
       save();
@@ -311,12 +330,13 @@ function howTo(): void {
     <div class="title">How to <em>Play</em></div>
     <div class="panel" style="width:min(760px,94vw);font-size:15px;line-height:1.5">
       <b class="x">On the snow</b><br>A/D or ←/→ carve · W tuck for speed · S brake · Space: hold to crouch, let go to jump (let go right at a ramp's lip to fly highest) · Shift boost · E use item · F shove whoever is next to you<br><br>
-      <b class="x">In the air</b><br>Hold ←/→ to spin, ↑/↓ to flip. Let go and the rotation finishes to the next clean landing: don't start what you can't finish! Hold J, K, L or I (or two together) to grab; the longer you hold, the more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
-      <b class="x">Rails</b><br>Jump next to a rail or drop onto one to grind. Space to hop off (spin off it for a bonus).<br><br>
-      <b class="x">XTREME</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six: unlimited boost, and Uber tricks: in the air hold Shift and tap a grab button. Ubers take time, so do them on big air. Wipe out and you lose XTREME.<br><br>
+      <b class="x">Wind up, then jump</b><br>Hold jump (A / Space) to crouch. While crouched you barely turn: the stick winds you up instead. Pull back for back flips, push forward for front flips, left or right for spins, then let go at the ramp's lip. A wound-up jump rotates fast in that direction (after a flip wind-up the stick only adds a small twist); an unwound jump spins and flips at half speed.<br><br>
+      <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
+      <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump to hop off; spin off for a bonus.<br><br>
+      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Ubers take time, so save them for big air. Wipe out and you lose XTREME.<br><br>
       <b class="x">Items</b><br>Smash the ? boxes: ❄️ snowballs, 🧊 ice patch, ⛄ avalanche, 🦍 yeti (jumps the leader), 🚀 rocket, 🫧 bubble shield, 🌨️ blizzard. The further back you are, the better your luck.<br><br>
-      <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A jump (hold to crouch) · LB RB LT RT grabs · X boost · B item · Y shove · Start pause · Uber: XTREME lit, hold X and press a grab in the air. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
-      <b class="x">Medals</b><br>Golds unlock riders, courses, boards and skis. Each rider's outfits unlock with their own golds and their Trick Book.
+      <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y shove · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
+      <b class="x">Medals and upgrades</b><br>Golds unlock riders, courses, boards and skis. Every medal a rider wins also gives them upgrade points (bronze 1, silver 2, gold 3) to spend on their stats in the Locker. Starters get little air and slow spins; upgrades and better gear fix that. Each rider's outfits unlock with their own golds and their Trick Book.
     </div>`);
   on(d, '[data-back]', title);
 }
@@ -583,7 +603,7 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
   const skill = Math.min(0.95, 0.38 + totalGolds() * 0.02 + ci * 0.1 + (event === 'race' ? 0 : -0.1));
   const nBots = kind === 'career' ? (event === 'race' ? 5 : 3) : quick.bots;
   const items = kind === 'career' ? event === 'race' : quick.items;
-  const me: Entrant = { riderId, name: riderById(riderId).name, outfit: lo.outfit, gear: lo.gear, local: true, human: true, bot: false };
+  const me: Entrant = { riderId, name: riderById(riderId).name, outfit: lo.outfit, gear: lo.gear, local: true, human: true, bot: false, up: upgrades(riderId) };
   const bots = botsFor([riderId], nBots, skill);
   // you start in the middle of the pack
   const entrants = [...bots];
@@ -594,7 +614,7 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
 
 function startOnline(m: StartMsg): void {
   const myId = account.user!.id;
-  const entrants = m.entrants.map((e) => ({ ...e, local: e.bot ? online.host : e.owner === myId }));
+  const entrants = m.entrants.map((e) => ({ ...e, local: e.bot ? online.host : e.owner === myId, up: e.owner === myId ? upgrades(e.riderId) : undefined }));
   const sim = new Sim(courseById(m.cfg.course), m.cfg.event, m.cfg.items, entrants, m.seed);
   online.attach(sim, myId);
   online.onEvent = (e) => handleEvent(e);

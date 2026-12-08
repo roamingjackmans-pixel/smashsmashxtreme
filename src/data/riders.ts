@@ -28,10 +28,18 @@ export interface Outfit {
   need: { kind: 'free' } | { kind: 'golds'; n: number } | { kind: 'book'; pct: number } | { kind: 'allGold' };
 }
 
+/**
+ * Every rider has six Ubers, in button order: X + L1, R1, L2, R2, then the long two, L1+L2 and R1+R2 (UBER_BUTTONS).
+ * In all of them the board or skis come off the feet for something daft, and must be back on before the landing.
+ */
+export type UberAnim = 'boardSpin' | 'helicopter' | 'superman' | 'guitar' | 'splits' | 'moonwalk' | 'handstand' | 'cannonball' | 'tornado' | 'surfer';
+export const UBER_BUTTONS = ['L1', 'R1', 'L2', 'R2', 'L1+L2', 'R1+R2'];
+/** grab bits for each Uber slot (see data/tricks.ts) */
+export const UBER_BITS = [1, 2, 4, 8, 5, 10];
 export interface Uber {
   name: string;
   /** which animation it uses (render/riderModel.ts) */
-  anim: 'boardSpin' | 'handplant' | 'superman' | 'helicopter' | 'splits' | 'moonwalk' | 'cannonball' | 'tornado';
+  anim: UberAnim;
   points: number;
   /** seconds it takes; landing earlier is a wipeout */
   time: number;
@@ -80,10 +88,12 @@ export const RIDERS: Rider[] = [
       o('Golden Ricochet', 0xffc83d, 0xfff4d0, 0xff4f9a, 'beanie', 0xffc83d, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Pinball Wizard', anim: 'boardSpin', points: 3200, time: 1.1 },
-      { name: 'Ricochet Rodeo', anim: 'tornado', points: 4200, time: 1.4 },
-      { name: 'Bubble Pop', anim: 'splits', points: 3600, time: 1.2 },
-      { name: 'High Score', anim: 'helicopter', points: 5000, time: 1.6 },
+      { name: "Pinball Wizard", anim: 'boardSpin', points: 3200, time: 1.2 },
+      { name: "Bubble Pop", anim: 'splits', points: 3500, time: 1.35 },
+      { name: "High Score", anim: 'helicopter', points: 3900, time: 1.5 },
+      { name: "Ricochet Rodeo", anim: 'guitar', points: 3400, time: 1.3 },
+      { name: "Extra Life", anim: 'moonwalk', points: 5800, time: 2 },
+      { name: "Game Over, Man", anim: 'tornado', points: 6400, time: 2.2 },
     ],
   },
   {
@@ -106,10 +116,12 @@ export const RIDERS: Rider[] = [
       o('Chrome Wall', 0xc9d6df, 0x58697a, 0x00e5ff, 'helmet', 0xeaf6ff, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Wrecking Ball', anim: 'cannonball', points: 3000, time: 1.2 },
-      { name: 'Linebacker Lift', anim: 'superman', points: 3400, time: 1.3 },
-      { name: 'Demolition Day', anim: 'boardSpin', points: 3800, time: 1.4 },
-      { name: 'Brickhouse', anim: 'handplant', points: 4600, time: 1.7 },
+      { name: "Wrecking Ball", anim: 'cannonball', points: 3100, time: 1.3 },
+      { name: "Linebacker Lift", anim: 'superman', points: 3500, time: 1.4 },
+      { name: "Demolition Day", anim: 'boardSpin', points: 3800, time: 1.5 },
+      { name: "Hard Hat", anim: 'handstand', points: 3300, time: 1.25 },
+      { name: "Brickhouse", anim: 'surfer', points: 5600, time: 2 },
+      { name: "Total Teardown", anim: 'helicopter', points: 6300, time: 2.2 },
     ],
   },
   {
@@ -132,10 +144,12 @@ export const RIDERS: Rider[] = [
       o('Katana Gold', 0xf7c548, 0x141414, 0xd62828, 'bun', 0xf7c548, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Razor Wire', anim: 'splits', points: 3300, time: 1.1 },
-      { name: 'Paper Crane', anim: 'superman', points: 3700, time: 1.3 },
-      { name: 'Edge Lord', anim: 'tornado', points: 4100, time: 1.4 },
-      { name: 'Silent Blade', anim: 'handplant', points: 4700, time: 1.6 },
+      { name: "Razor Wire", anim: 'splits', points: 3300, time: 1.2 },
+      { name: "Paper Crane", anim: 'superman', points: 3700, time: 1.4 },
+      { name: "Edge Lord", anim: 'tornado', points: 4000, time: 1.55 },
+      { name: "Silent Blade", anim: 'handstand', points: 3500, time: 1.3 },
+      { name: "Thousand Cuts", anim: 'boardSpin', points: 5900, time: 2 },
+      { name: "Origami Storm", anim: 'surfer', points: 6500, time: 2.25 },
     ],
   },
   {
@@ -158,10 +172,12 @@ export const RIDERS: Rider[] = [
       o('Lightning Gold', 0xffe100, 0x2b2b2b, 0x2ef2ff, 'afro', 0xffe100, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Short Circuit', anim: 'helicopter', points: 3300, time: 1.2 },
-      { name: 'Power Surge', anim: 'boardSpin', points: 3600, time: 1.2 },
-      { name: 'Static Shock', anim: 'moonwalk', points: 4000, time: 1.4 },
-      { name: 'Thunderclap', anim: 'tornado', points: 4800, time: 1.6 },
+      { name: "Short Circuit", anim: 'helicopter', points: 3300, time: 1.25 },
+      { name: "Power Surge", anim: 'boardSpin', points: 3600, time: 1.35 },
+      { name: "Static Shock", anim: 'moonwalk', points: 4000, time: 1.55 },
+      { name: "Live Wire", anim: 'guitar', points: 3400, time: 1.2 },
+      { name: "Overload", anim: 'tornado', points: 5800, time: 2 },
+      { name: "Thunderclap", anim: 'cannonball', points: 6600, time: 2.2 },
     ],
   },
   {
@@ -184,10 +200,12 @@ export const RIDERS: Rider[] = [
       o('Swan', 0xffffff, 0xeef4ff, 0xffc83d, 'pony', 0xffffff, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Paper Plane', anim: 'superman', points: 3400, time: 1.2 },
-      { name: 'Snow Angel', anim: 'splits', points: 3800, time: 1.3 },
-      { name: 'Midnight Sun', anim: 'helicopter', points: 4300, time: 1.5 },
-      { name: 'Valkyrie', anim: 'tornado', points: 5200, time: 1.8 },
+      { name: "Paper Plane", anim: 'superman', points: 3400, time: 1.3 },
+      { name: "Snow Angel", anim: 'splits', points: 3700, time: 1.4 },
+      { name: "Midnight Sun", anim: 'helicopter', points: 4100, time: 1.6 },
+      { name: "Feather Fall", anim: 'handstand', points: 3500, time: 1.25 },
+      { name: "Northern Lights", anim: 'surfer', points: 6000, time: 2.1 },
+      { name: "Valkyrie", anim: 'tornado', points: 6800, time: 2.3 },
     ],
   },
   {
@@ -210,10 +228,12 @@ export const RIDERS: Rider[] = [
       o('Gran Premio', 0xd4af37, 0x1b1b1b, 0xffffff, 'helmet', 0xd4af37, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Sonic Boom', anim: 'superman', points: 3000, time: 1.1 },
-      { name: 'Pit Stop', anim: 'cannonball', points: 3300, time: 1.2 },
-      { name: 'Chequered Flag', anim: 'splits', points: 3700, time: 1.3 },
-      { name: 'Mach Five', anim: 'tornado', points: 4400, time: 1.6 },
+      { name: "Sonic Boom", anim: 'superman', points: 3000, time: 1.2 },
+      { name: "Pit Stop", anim: 'cannonball', points: 3300, time: 1.3 },
+      { name: "Chequered Flag", anim: 'splits', points: 3700, time: 1.5 },
+      { name: "Slipstream", anim: 'helicopter', points: 3500, time: 1.35 },
+      { name: "Pole Position", anim: 'surfer', points: 5600, time: 1.95 },
+      { name: "Mach Five", anim: 'tornado', points: 6200, time: 2.15 },
     ],
   },
   {
@@ -236,10 +256,12 @@ export const RIDERS: Rider[] = [
       o('Prima Gold', 0xffcf33, 0xfff3d6, 0xff3d7f, 'bun', 0xffcf33, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Grand Jeté', anim: 'splits', points: 3500, time: 1.1 },
-      { name: 'Pirouette Storm', anim: 'tornado', points: 4000, time: 1.3 },
-      { name: 'Swan Lake', anim: 'superman', points: 4300, time: 1.4 },
-      { name: 'Encore', anim: 'moonwalk', points: 5000, time: 1.6 },
+      { name: "Grand Jeté", anim: 'splits', points: 3500, time: 1.25 },
+      { name: "Pirouette Storm", anim: 'tornado', points: 3900, time: 1.45 },
+      { name: "Swan Lake", anim: 'superman', points: 4200, time: 1.6 },
+      { name: "Curtain Call", anim: 'guitar', points: 3600, time: 1.3 },
+      { name: "Encore", anim: 'moonwalk', points: 6100, time: 2.05 },
+      { name: "Standing Ovation", anim: 'handstand', points: 6700, time: 2.25 },
     ],
   },
   {
@@ -262,10 +284,12 @@ export const RIDERS: Rider[] = [
       o('Golden Ox', 0xe6b422, 0x4e342e, 0xffffff, 'beanie', 0xe6b422, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Avalanche', anim: 'cannonball', points: 3200, time: 1.2 },
-      { name: 'Yodel Ay', anim: 'handplant', points: 3600, time: 1.4 },
-      { name: 'Bratwurst Barrel', anim: 'boardSpin', points: 3900, time: 1.4 },
-      { name: 'Mountain King', anim: 'superman', points: 4500, time: 1.6 },
+      { name: "Avalanche", anim: 'cannonball', points: 3200, time: 1.3 },
+      { name: "Yodel Ay", anim: 'guitar', points: 3500, time: 1.4 },
+      { name: "Bratwurst Barrel", anim: 'boardSpin', points: 3900, time: 1.55 },
+      { name: "Beard Bomb", anim: 'superman', points: 3300, time: 1.25 },
+      { name: "Mountain King", anim: 'surfer', points: 5700, time: 2 },
+      { name: "Oompah Overdrive", anim: 'helicopter', points: 6300, time: 2.2 },
     ],
   },
   {
@@ -288,10 +312,12 @@ export const RIDERS: Rider[] = [
       o('Supernova', 0xffbe0b, 0xff006e, 0xffffff, 'mohawk', 0xffbe0b, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Bottle Rocket', anim: 'helicopter', points: 3400, time: 1.1 },
-      { name: 'Catherine Wheel', anim: 'boardSpin', points: 3900, time: 1.3 },
-      { name: 'Grand Finale', anim: 'tornado', points: 4600, time: 1.5 },
-      { name: 'Big Bang', anim: 'splits', points: 5400, time: 1.8 },
+      { name: "Bottle Rocket", anim: 'helicopter', points: 3400, time: 1.2 },
+      { name: "Catherine Wheel", anim: 'boardSpin', points: 3800, time: 1.4 },
+      { name: "Grand Finale", anim: 'tornado', points: 4300, time: 1.6 },
+      { name: "Sparkler", anim: 'guitar', points: 3600, time: 1.3 },
+      { name: "Big Bang", anim: 'splits', points: 6300, time: 2.1 },
+      { name: "Supernova", anim: 'moonwalk', points: 7000, time: 2.3 },
     ],
   },
   {
@@ -314,10 +340,12 @@ export const RIDERS: Rider[] = [
       o('Big Kahuna', 0xffd166, 0x06d6a0, 0xffffff, 'buzz', 0x1a1110, { kind: 'allGold' }),
     ],
     ubers: [
-      { name: 'Barrel Roll', anim: 'cannonball', points: 3200, time: 1.1 },
-      { name: 'Hang Ten', anim: 'superman', points: 3600, time: 1.3 },
-      { name: 'Riptide', anim: 'tornado', points: 4100, time: 1.4 },
-      { name: 'Tsunami', anim: 'moonwalk', points: 4900, time: 1.7 },
+      { name: "Barrel Roll", anim: 'cannonball', points: 3200, time: 1.25 },
+      { name: "Hang Ten", anim: 'surfer', points: 3600, time: 1.4 },
+      { name: "Riptide", anim: 'tornado', points: 4000, time: 1.55 },
+      { name: "Shaka", anim: 'guitar', points: 3400, time: 1.3 },
+      { name: "Big Kahuna", anim: 'superman', points: 5800, time: 2 },
+      { name: "Tsunami", anim: 'moonwalk', points: 6500, time: 2.2 },
     ],
   },
 ];

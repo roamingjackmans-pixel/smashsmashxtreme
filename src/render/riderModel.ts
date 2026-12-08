@@ -1,5 +1,10 @@
-// A low-poly rider built from boxes and spheres, posed every frame in code: carving lean, crouch, grabs, flips, spins,
-// eight kinds of Uber trick and a wipeout tumble.
+// A low-poly rider built from boxes and spheres, posed every frame in code.
+//
+// Every joint eases toward a target pose (crouch is a spring, so landings compress and bounce back). On the snow the
+// hips sit at the height the bent legs reach, so the feet stay planted; in the air the board (or each ski) follows the
+// feet, so tucking and grabbing pull the board up for real. Carving rolls the rider onto an edge with the upper body
+// countering and the head level; crouching for a jump shows the wind-up; rails are boardslides; each of the eight
+// grabs has its own pose and a tweak on top (X); every Uber takes the board or skis off.
 import * as THREE from 'three';
 import { gearById } from '../data/gear';
 import type { Rider, Uber } from '../data/riders';
@@ -23,7 +28,6 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
   m.position.set(x, y, z);
   return m;
 }
-/** a pivot group with a mesh hanging below it */
 function limb(color: number, len: number, thick: number): { g: THREE.Group; m: THREE.Mesh } {
   const g = new THREE.Group();
   const m = part(box, color, thick, len, thick, 0, -len / 2, 0);
@@ -33,12 +37,22 @@ function limb(color: number, len: number, thick: number): { g: THREE.Group; m: T
 
 export interface PoseIn {
   grounded: boolean;
+  /** crouching for a jump, 0-1 */
   crouch: number;
+  /** where the stick winds the crouch: spin -1..1 (right +), flip -1..1 (forward +) */
+  chSpin?: number;
+  chFlip?: number;
   lean: number;
+  speed?: number;
   tuck: boolean;
   spin: number;
   flip: number;
+  /** a small body twist (stick during a flip-chambered jump) */
+  twist?: number;
+  spinning?: boolean;
+  flipping?: boolean;
   grab: number;
+  tweak?: boolean;
   uber: Uber | null;
   uberT: number;
   tumble: number;
@@ -47,6 +61,67 @@ export interface PoseIn {
   boosting: boolean;
   t: number;
 }
+
+/** the joints that are eased toward a target each frame */
+const JOINTS = ['aLx', 'aLy', 'aLz', 'aRx', 'aRy', 'aRz', 'fL', 'fR', 'tLx', 'tLz', 'tRx', 'tRz', 'sL', 'sR', 'toX', 'toY', 'toZ', 'hX', 'hY', 'hZ', 'roll', 'pitch', 'yaw', 'bRoll', 'bPitch', 'skL', 'skR', 'hipY'] as const;
+type J = Record<(typeof JOINTS)[number], number>;
+const zeroJ = (): J => Object.fromEntries(JOINTS.map((k) => [k, 0])) as J;
+
+/**
+ * The eight grabs, as joint targets (absolute angles, radians), and what the tweak (X) adds on top. Body frame: the
+ * rider faces +z; a snowboarder's left side is the board's nose, so L = front arm/leg, R = rear. Arm x: negative swings
+ * the arm forward/up, positive back; arm z: away from the body is -z for the left arm, +z for the right. Thigh x
+ * negative lifts the knee; shin x bends the knee.
+ */
+type Pose = Partial<J>;
+const BOARD_GRABS: Record<number, { g: Pose; tw: Pose }> = {
+  // L1 Melon: front hand to the heel edge between the feet, knees up, rear arm high
+  1: { g: { aLx: 0.7, aLz: -0.25, fL: -0.2, aRx: -1.6, aRz: 0.9, tLx: -1.5, sL: 2.1, tRx: -1.3, sR: 1.9, toX: 0.55, toY: 0.25, hX: -0.2 }, tw: { tRx: 1.1, sR: -1.6, toY: 0.5, aRx: -0.6, bRoll: -0.4 } },
+  // R1 Indy: rear hand to the toe edge between the feet
+  2: { g: { aRx: -0.95, aRz: -0.15, fR: -0.25, aLx: -1.2, aLz: -1.2, tLx: -1.45, sL: 2.0, tRx: -1.45, sR: 2.0, toX: 0.7, toY: -0.2 }, tw: { tLx: 1.0, sL: -1.5, toY: -0.55, aLx: -0.8, bRoll: 0.45 } },
+  // L2 Nose grab: front hand to the nose, front knee up high, rear leg long
+  4: { g: { aLx: -0.5, aLz: -1.15, fL: -0.3, aRx: -0.4, aRz: 1.3, tLx: -1.6, sL: 2.1, tRx: -1.0, sR: 1.4, toZ: 0.45, toX: 0.45, hZ: 0.2 }, tw: { tRx: 0.5, sR: -0.7, toZ: 0.3, bPitch: 0.3 } },
+  // R2 Tail grab: rear hand to the tail, rear knee up, front leg long
+  8: { g: { aRx: 0.2, aRz: 1.15, fR: -0.3, aLx: -0.5, aLz: -1.3, tRx: -1.6, sR: 2.1, tLx: -1.0, sL: 1.4, toZ: -0.45, toX: 0.45, hZ: -0.2 }, tw: { tLx: 0.5, sL: -0.7, toZ: -0.3, bPitch: -0.3 } },
+  // L1+L2 Japan: front hand on the toe edge, knees tucked tight and twisted, board pulled up behind, rear arm up
+  5: { g: { aLx: -1.1, aLz: 0.35, fL: -0.4, aRx: -2.7, aRz: 0.4, tLx: -2.0, tLz: 0.45, sL: 2.5, tRx: -1.6, sR: 2.4, toX: 0.85, toY: 0.35, hX: -0.3 }, tw: { toX: 0.25, tLz: 0.35, tRx: 0.5, bPitch: 0.5, toY: 0.35 } },
+  // L1+R1 Method: front hand on the heel edge, legs bent back so the board comes up behind, back arched, free arm out
+  3: { g: { aLx: 0.95, aLz: -0.4, fL: -0.1, aRx: -2.2, aRz: 1.1, tLx: 0.25, sL: 2.3, tRx: 0.35, sR: 2.3, toX: -0.35, toY: 0.3, hX: 0.25 }, tw: { toX: -0.35, tLx: 0.4, tRx: 0.4, aRx: -0.5, bRoll: -0.6, hX: 0.15 } },
+  // R1+R2 Stalefish: rear hand behind the rear leg to the heel edge, rear knee up, body twisted
+  10: { g: { aRx: 1.05, aRz: 0.25, fR: 0.15, aLx: -1.4, aLz: -0.6, tRx: -1.7, sR: 2.2, tLx: -1.1, sL: 1.7, toX: 0.4, toY: -0.5 }, tw: { tLx: 0.9, sL: -1.3, toY: -0.5, bRoll: 0.5 } },
+  // L2+R2 Rocket Air: both hands on the nose, rear leg straight, body stretched toward the nose
+  12: { g: { aLx: -0.45, aLz: -1.3, fL: -0.2, aRx: -0.55, aRz: -1.45, fR: -0.2, tLx: -1.5, sL: 2.0, tRx: -0.6, sR: 0.8, toZ: 0.6, toX: 0.7, toY: 0.4 }, tw: { tLx: 0.7, sL: -1.0, tRx: 0.4, sR: -0.6, toZ: 0.25, bRoll: 0.5 } },
+};
+const SKI_GRABS: Record<number, { g: Pose; tw: Pose }> = {
+  // L1 Safety: left hand to the left ski under the foot
+  1: { g: { aLx: -0.35, aLz: -0.15, fL: -0.3, aRx: -1.0, aRz: 1.2, tLx: -1.6, sL: 2.2, tRx: -1.4, sR: 2.0, toX: 0.75 }, tw: { tRx: 1.0, sR: -1.4, toY: 0.4, skR: 0.3 } },
+  // R1 Mute: right hand across to the left ski
+  2: { g: { aRx: -0.8, aRz: -0.55, fR: -0.3, aLx: -1.4, aLz: -1.1, tLx: -1.7, sL: 2.2, tRx: -1.4, sR: 2.0, toX: 0.8, toY: 0.3 }, tw: { tRx: 0.8, sR: -1.2, toY: 0.35, skL: -0.35 } },
+  // L2 Tip grab: knees up, left hand to the left tip
+  4: { g: { aLx: -1.25, aLz: -0.2, fL: -0.1, aRx: -0.6, aRz: 1.3, tLx: -2.1, sL: 1.6, tRx: -1.6, sR: 1.9, toX: 0.9 }, tw: { tRx: 1.1, sR: -1.5, toZ: 0.3 } },
+  // R2 Tail grab: right hand back to the right tail, right leg bent back
+  8: { g: { aRx: 1.0, aRz: 0.35, fR: 0.1, aLx: -1.3, aLz: -0.9, tRx: 0.3, sR: 2.2, tLx: -1.3, sL: 1.8, toX: 0.2, toY: -0.35 }, tw: { tLx: 1.0, sL: -1.5, toY: -0.4, hY: -0.3 } },
+  // L1+L2 Japan Air: both skis pulled up behind and together, left hand on the right ski, back bowed
+  5: { g: { aLx: -0.2, aLz: 0.5, fL: -0.6, aRx: -2.5, aRz: 0.6, tLx: 0.2, tLz: 0.25, sL: 2.4, tRx: 0.2, tRz: -0.25, sR: 2.4, toX: 0.5, hX: -0.35, skL: 0.4, skR: -0.4 }, tw: { toX: 0.3, tLx: 0.35, tRx: 0.35, aRx: -0.4 } },
+  // L1+R1 Iron Cross: skis crossed in an X behind, hands to the tips
+  3: { g: { aLx: 0.6, aLz: -0.5, aRx: 0.6, aRz: 0.5, tLx: 0.25, tLz: 0.35, sL: 2.0, tRx: 0.25, tRz: -0.35, sR: 2.0, toX: -0.2, skL: 0.75, skR: -0.75 }, tw: { skL: 0.35, skR: -0.35, toX: -0.3, hX: 0.2 } },
+  // R1+R2 Critical: right hand grabs the left ski behind, right leg long
+  10: { g: { aRx: 0.9, aRz: -0.2, fR: 0.2, aLx: -1.5, aLz: -1.0, tLx: 0.2, sL: 2.2, tRx: -0.6, sR: 0.3, toX: 0.15, toY: -0.5 }, tw: { tRx: -0.6, toY: -0.4, skR: 0.4 } },
+  // L2+R2 Daffy: one leg straight forward, one straight back, arms wide
+  12: { g: { aLx: -0.3, aLz: -1.45, aRx: -0.3, aRz: 1.45, tLx: -1.35, sL: 0.1, tRx: 0.95, sR: 0.25, toX: 0.15 }, tw: { tLx: -0.4, tRx: 0.45, aLz: -0.3, aRz: 0.3, toX: 0.25 } },
+};
+
+const V1 = new THREE.Vector3();
+const V2 = new THREE.Vector3();
+const V3 = new THREE.Vector3();
+const Q1 = new THREE.Quaternion();
+const Q2 = new THREE.Quaternion();
+const M1 = new THREE.Matrix4();
+const M2 = new THREE.Matrix4();
+const E1 = new THREE.Euler();
+const ZAX = new THREE.Vector3(0, 0, 1);
+const XAX = new THREE.Vector3(1, 0, 0);
+const smooth = (x: number) => x * x * (3 - 2 * x);
 
 export class RiderModel {
   root = new THREE.Group();
@@ -64,51 +139,64 @@ export class RiderModel {
   thighR: THREE.Group;
   shinL: THREE.Group;
   shinR: THREE.Group;
+  footL!: THREE.Mesh;
+  footR!: THREE.Mesh;
+  skiL = new THREE.Group();
+  skiR = new THREE.Group();
   poles: THREE.Group[] = [];
   ski: boolean;
-  private cur = { crouch: 0, lean: 0, grab: 0, armUp: 0 };
+  k: number;
+  private splay: number;
+  private cur: J = zeroJ();
+  private crouchV = 0;
+  private crouchX = 0.2;
+  private wasGrounded = true;
+  private grindK = 0;
+  private first = true;
 
   constructor(rider: Rider, outfitIdx: number, gearId: string) {
     const of = rider.outfits[outfitIdx] ?? rider.outfits[0];
     const gear = gearById(gearId);
     this.ski = rider.discipline === 'ski';
     const k = rider.build;
+    this.k = k;
     this.root.add(this.spinner);
     this.spinner.position.y = 0.9;
     this.spinner.add(this.body, this.boardG);
     this.body.position.y = -0.9;
-    this.boardG.position.y = -0.9;
 
     // the board or the skis
     const gc = gear?.color ?? 0x666666;
     const gs = gear?.stripe ?? 0xffffff;
     if (this.ski) {
-      for (const sx of [-0.15, 0.15]) {
-        const s = part(box, gc, 0.11, 0.04, 1.75, sx, 0.04, 0.1);
-        const st = part(box, gs, 0.05, 0.045, 1.2, sx, 0.045, 0.1);
-        const tip = part(box, gc, 0.11, 0.04, 0.18, sx, 0.09, 0.98);
+      for (const g of [this.skiL, this.skiR]) {
+        g.add(part(box, gc, 0.11, 0.04, 1.75, 0, -0.1, 0.1));
+        g.add(part(box, gs, 0.05, 0.045, 1.2, 0, -0.098, 0.1));
+        const tip = part(box, gc, 0.11, 0.04, 0.18, 0, -0.055, 0.98);
         tip.rotation.x = -0.6;
-        this.boardG.add(s, st, tip);
+        g.add(tip);
+        g.add(part(box, 0x222222, 0.13, 0.06, 0.3, 0, -0.06, 0));
+        this.boardG.add(g);
       }
     } else {
-      const b = part(box, gc, 0.32, 0.05, 1.6, 0, 0.05, 0);
-      const st = part(box, gs, 0.12, 0.055, 1.5, 0, 0.055, 0);
-      const n1 = part(box, gc, 0.32, 0.05, 0.2, 0, 0.1, 0.86);
+      const b = part(box, gc, 0.32, 0.05, 1.6, 0, -0.11, 0);
+      const st = part(box, gs, 0.12, 0.055, 1.5, 0, -0.105, 0);
+      const n1 = part(box, gc, 0.32, 0.05, 0.2, 0, -0.06, 0.86);
       n1.rotation.x = -0.45;
-      const n2 = part(box, gc, 0.32, 0.05, 0.2, 0, 0.1, -0.86);
+      const n2 = part(box, gc, 0.32, 0.05, 0.2, 0, -0.06, -0.86);
       n2.rotation.x = 0.45;
-      const bind1 = part(box, 0x222222, 0.3, 0.08, 0.14, 0, 0.11, 0.26);
-      const bind2 = part(box, 0x222222, 0.3, 0.08, 0.14, 0, 0.11, -0.26);
+      const bind1 = part(box, 0x222222, 0.3, 0.08, 0.14, 0, -0.06, 0.26);
+      const bind2 = part(box, 0x222222, 0.3, 0.08, 0.14, 0, -0.06, -0.26);
       this.boardG.add(b, st, n1, n2, bind1, bind2);
     }
 
-    // the body faces +z for skiers; snowboarders stand sideways on the board
     if (!this.ski) this.body.rotation.y = Math.PI / 2;
     this.body.add(this.hips);
     this.hips.position.y = 0.95 * k;
     const hipW = 0.13 * k;
     const legX = this.ski ? 0.15 : 0.26;
-    const mk = (side: number) => {
+    this.splay = Math.atan2(legX - hipW, 0.9 * k);
+    const mk = (side: number): [THREE.Group, THREE.Group, THREE.Mesh] => {
       const th = limb(of.pants, 0.46 * k, 0.15 * k);
       th.g.position.set(side * hipW, 0, 0);
       const sh = limb(of.pants, 0.46 * k, 0.13 * k);
@@ -116,20 +204,18 @@ export class RiderModel {
       const boot = part(box, 0x2a2a2a, 0.16 * k, 0.12, 0.28, 0, -0.46 * k, 0.04);
       sh.g.add(boot);
       th.g.add(sh.g);
-      th.g.rotation.z = -side * Math.atan2(legX - hipW, 0.9 * k) * (this.ski ? 1 : 1);
       this.hips.add(th.g);
-      return [th.g, sh.g];
+      return [th.g, sh.g, boot];
     };
-    [this.thighL, this.shinL] = mk(-1);
-    [this.thighR, this.shinR] = mk(1);
+    [this.thighL, this.shinL, this.footL] = mk(-1);
+    [this.thighR, this.shinR, this.footR] = mk(1);
     this.hips.add(part(box, of.pants, 0.36 * k, 0.18, 0.22 * k, 0, 0, 0));
 
-    // torso, arms, head
     this.hips.add(this.torso);
     this.torso.add(part(box, of.jacket, 0.44 * k, 0.56 * k, 0.26 * k, 0, 0.3 * k, 0));
     this.torso.add(part(box, of.accent, 0.46 * k, 0.08, 0.28 * k, 0, 0.12 * k, 0));
     this.torso.add(part(box, of.accent, 0.08, 0.4 * k, 0.27 * k, 0.1 * k, 0.32 * k, 0.005));
-    const mkArm = (side: number) => {
+    const mkArm = (side: number): [THREE.Group, THREE.Group] => {
       const up = limb(of.jacket, 0.32 * k, 0.12 * k);
       up.g.position.set(side * 0.28 * k, 0.54 * k, 0);
       const fo = limb(of.jacket, 0.3 * k, 0.1 * k);
@@ -153,7 +239,6 @@ export class RiderModel {
     this.head.position.y = 0.72 * k;
     this.head.add(part(ball, rider.skin, 0.16, 0.18, 0.16, 0, 0, 0));
     this.head.add(part(box, rider.skin, 0.07, 0.08, 0.07, 0, -0.17, 0));
-    // goggles
     this.head.add(part(box, of.accent, 0.3, 0.07, 0.06, 0, 0.03, 0.14, 0.6));
     this.head.add(part(box, 0x111111, 0.33, 0.03, 0.3, 0, 0.03, 0));
     this.addHat(of.hat, of.hatColor, rider.hair);
@@ -187,169 +272,377 @@ export class RiderModel {
     }
   }
 
+  /** how far below the hips the foot is (vertically, in the body frame) for these leg angles */
+  private legDrop(a: number, c: number, b: number): number {
+    const L = 0.46 * this.k;
+    return L * Math.cos(a) * Math.cos(c) + L * (Math.cos(a) * Math.cos(b) * Math.cos(c) - Math.sin(a) * Math.sin(b));
+  }
+
   pose(p: PoseIn, dt: number): void {
-    const c = this.cur;
-    const ease = Math.min(1, dt * 12);
-    const crouch = p.crouch + (p.tuck ? 0.6 : 0) + (p.grab ? 0.7 : 0) + (!p.grounded && !p.grinding ? 0.25 : 0.12);
-    c.crouch += (Math.min(1.2, crouch) - c.crouch) * ease;
-    c.lean += (p.lean - c.lean) * ease;
-    c.grab += ((p.grab ? 1 : 0) - c.grab) * Math.min(1, dt * 16);
+    const t = p.t;
+    const ski = this.ski;
+    const air = !p.grounded && !p.grinding;
+    const speed = p.speed ?? 15;
+    const lean = p.lean;
+    const chS = p.chSpin ?? 0;
+    const chF = p.chFlip ?? 0;
+    // landing: the legs take the hit and spring back
+    if (p.grounded && !this.wasGrounded) this.crouchV -= 4.5;
+    this.wasGrounded = p.grounded || p.grinding;
+
+    // ------------------------------------------------ the target pose
+    const T = zeroJ();
+    let crouch = 0.22 + Math.min(0.15, speed * 0.004);
+    if (p.tuck) crouch += 0.5;
+    if (p.crouch > 0.02) crouch = 0.45 + p.crouch * 0.75;
+    if (air) crouch = p.flipping ? 0.95 : 0.5;
+    if (p.grinding) crouch = 0.45;
+    // crouch is a spring (so it overshoots a little after a landing)
+    this.crouchV += ((crouch - this.crouchX) * 160 - this.crouchV * 15) * Math.min(dt, 0.05);
+    this.crouchX = Math.max(0, Math.min(1.35, this.crouchX + this.crouchV * Math.min(dt, 0.05)));
+    const c = this.crouchX;
+    const knee = c * 1.45;
+    T.tLx = T.tRx = -knee * 0.58;
+    T.sL = T.sR = knee;
+    T.tLz = -this.splay;
+    T.tRz = this.splay;
+    T.toX = c * 0.42;
+
+    if (!air) {
+      // carving: roll onto the edge, the upper body and head counter it
+      T.roll = -lean * (ski ? 0.42 : 0.55);
+      T.toZ = lean * 0.22;
+      T.hZ = lean * 0.18;
+      if (ski) {
+        T.aLx = -0.55;
+        T.aLz = -0.32;
+        T.aRx = -0.55;
+        T.aRz = 0.32;
+        T.fL = T.fR = -0.75;
+        // knees into the hill, and a pole plant on the inside of the turn
+        T.tLz += lean * 0.16;
+        T.tRz += lean * 0.16;
+        const plant = Math.max(0, Math.sin(t * 3.6)) * Math.min(1, Math.abs(lean) * 1.6);
+        if (lean > 0) T.aRx -= plant * 0.55;
+        else T.aLx -= plant * 0.55;
+        T.toY = -lean * 0.12;
+      } else {
+        // a snowboarder looks down the hill over the front shoulder; heel-side turns sit back, toe-side drive the knees
+        T.hY = -1.15 + lean * 0.15;
+        T.toY = -0.32 + lean * 0.28;
+        const heel = Math.max(0, lean);
+        const toe = Math.max(0, -lean);
+        T.toX += toe * 0.35 - heel * 0.3;
+        T.tLx -= toe * 0.25;
+        T.tRx -= toe * 0.25;
+        T.aLx = -0.35 - heel * 0.4;
+        T.aLz = -0.85 + toe * 0.2;
+        T.aRx = -0.1 + toe * 0.3;
+        T.aRz = 0.55 + heel * 0.25;
+        T.fL = -0.45;
+        T.fR = -0.35;
+      }
+      // terrain chatter and a little sway with speed
+      const sp = Math.min(1, speed / 30);
+      T.hipY = Math.sin(t * 13.1) * 0.012 * sp + Math.sin(t * 7.3) * 0.008 * sp;
+      T.toZ += Math.sin(t * 2.1) * 0.03;
+      if (p.tuck) {
+        T.toX += 0.45;
+        T.aLx = T.aRx = -1.0;
+        T.aLz = -0.15;
+        T.aRz = 0.15;
+        T.fL = T.fR = -1.3;
+        if (!ski) T.hY = -1.3;
+      }
+      if (p.boosting) {
+        T.toX += 0.3;
+        T.aLx += 0.9;
+        T.aRx += 0.9;
+      }
+      // winding up for a jump: deep crouch, shoulders turned against the spin, or loaded fore/aft for a flip
+      if (p.crouch > 0.02) {
+        const w = Math.min(1, p.crouch * 1.5);
+        T.toY += -chS * 0.95 * w;
+        T.hY += chS * 0.4 * w;
+        T.aLz -= 0.4 * w;
+        T.aRz += 0.4 * w;
+        if (chF < -0.2) {
+          // back flip: sit back, arms swung down and back ready to throw up
+          T.toX += chF * 0.45 * w;
+          T.aLx = T.aRx = 0.9 * w;
+        } else if (chF > 0.2) {
+          // front flip: fold forward, arms back
+          T.toX += chF * 0.55 * w;
+          T.aLx = T.aRx = 1.1 * w;
+        }
+        T.aLx += chS * 0.5 * w;
+        T.aRx -= chS * 0.5 * w;
+      }
+      if (p.grinding) {
+        T.aLx = T.aRx = -0.2;
+        T.aLz = -1.35 + Math.sin(t * 6) * 0.25;
+        T.aRz = 1.35 + Math.sin(t * 6 + 2) * 0.25;
+        T.fL = T.fR = -0.2;
+        T.roll = Math.sin(t * 4.3) * 0.08 - lean * 0.1;
+        T.hY = ski ? -1.1 : -1.2;
+      }
+    } else {
+      // in the air: arms out for balance, pulled in tight to spin, hugging the knees to flip
+      T.aLz = -1.0 + Math.sin(t * 3) * 0.15;
+      T.aRz = 1.0 - Math.sin(t * 3 + 1) * 0.15;
+      T.aLx = T.aRx = -0.25;
+      T.fL = T.fR = -0.4;
+      if (!ski) T.hY = -1.1;
+      if (p.spinning) {
+        T.aLz = -0.35;
+        T.aRz = 0.35;
+        T.aLx = T.aRx = -0.8;
+        T.fL = T.fR = -1.6;
+      }
+      if (p.flipping) {
+        T.aLx = T.aRx = -1.1;
+        T.aLz = -0.25;
+        T.aRz = 0.25;
+        T.fL = T.fR = -0.6;
+        T.toX += 0.3;
+      }
+      T.yaw = (p.twist ?? 0) * 0.8;
+      T.toY += -(p.twist ?? 0) * 0.5;
+      T.hipY = 0;
+    }
+
+    // the eight grabs, and the tweak on top
+    const table = ski ? SKI_GRABS : BOARD_GRABS;
+    const gp = p.grab ? table[p.grab] : null;
+    if (gp && !p.uber) {
+      for (const [k, v] of Object.entries(gp.g)) T[k as keyof J] = v as number;
+      if (p.tweak) for (const [k, v] of Object.entries(gp.tw)) T[k as keyof J] += v as number;
+    }
+
+    // ------------------------------------------------ ease every joint toward its target
+    const C = this.cur;
+    const fast = Math.min(1, dt * (gp ? 16 : 11));
+    for (const k of JOINTS) C[k] = this.first ? T[k] : C[k] + (T[k] - C[k]) * fast;
+    this.first = false;
+    this.grindK += ((p.grinding ? 1 : 0) - this.grindK) * Math.min(1, dt * 10);
+
+    // ------------------------------------------------ apply
     const sp = this.spinner;
-    sp.rotation.set(0, 0, 0);
     sp.position.set(0, 0.9, 0);
-    this.boardG.position.set(0, -0.9, 0);
-    this.boardG.rotation.set(0, 0, 0);
-    this.body.position.set(0, -0.9, 0);
-    this.body.rotation.set(0, this.ski ? 0 : Math.PI / 2, 0);
-
-    // legs bend with crouch; hips drop
-    const cr = c.crouch;
-    const kneeA = cr * 1.4;
-    this.thighL.rotation.x = -kneeA * 0.55;
-    this.thighR.rotation.x = -kneeA * 0.55;
-    this.shinL.rotation.x = kneeA;
-    this.shinR.rotation.x = kneeA;
-    this.hips.position.y = 0.95 - cr * 0.28;
-    this.torso.rotation.set(cr * 0.45, 0, 0);
-    // arms: out for balance, down for grabs
-    const armOut = 0.5 + Math.abs(c.lean) * 0.3;
-    this.armL.rotation.set(-0.2, 0, -armOut);
-    this.armR.rotation.set(-0.2, 0, armOut);
-    this.foreL.rotation.set(-0.5, 0, 0);
-    this.foreR.rotation.set(-0.5, 0, 0);
-    for (const pl of this.poles) pl.rotation.set(0.9 + cr * 0.4, 0, 0);
-
-    // lean into the turn: the whole rider tilts toward the inside
-    if (p.grounded || p.grinding) {
-      sp.rotation.z = -c.lean * (this.ski ? 0.35 : 0.45);
-      if (!this.ski) this.torso.rotation.y = c.lean * 0.3;
-    }
-
-    if (c.grab > 0.05) this.grabPose(p.grab, c.grab);
-    if (p.boosting && p.grounded) {
-      this.torso.rotation.x += 0.25;
-      this.armL.rotation.x = 0.6;
-      this.armR.rotation.x = 0.6;
-    }
-
-    // spins and flips turn the whole rider about the middle
-    sp.rotation.y += p.spin;
+    sp.rotation.set(C.pitch, C.yaw + p.spin + this.grindK * (Math.PI / 2), C.roll, 'YXZ');
     sp.rotation.x += p.flip;
+    this.body.position.set(0, -0.9, 0);
+    this.body.rotation.set(0, ski ? 0 : Math.PI / 2, 0);
+    this.armL.rotation.set(C.aLx, C.aLy, C.aLz);
+    this.armR.rotation.set(C.aRx, C.aRy, C.aRz);
+    this.foreL.rotation.set(C.fL, 0, 0);
+    this.foreR.rotation.set(C.fR, 0, 0);
+    this.thighL.rotation.set(C.tLx, 0, C.tLz);
+    this.thighR.rotation.set(C.tRx, 0, C.tRz);
+    this.shinL.rotation.set(C.sL, 0, 0);
+    this.shinR.rotation.set(C.sR, 0, 0);
+    this.torso.rotation.set(C.toX, C.toY, C.toZ, 'YXZ');
+    this.head.rotation.set(C.hX - C.toX * 0.6, C.hY - C.toY * 0.5, C.hZ - C.toZ * 0.7, 'YXZ');
+    for (const pl of this.poles) pl.rotation.set(0.9 + c * 0.4, 0, 0);
+    // on the snow the hips sit where the legs reach the board; in the air they stay put and the board comes up
+    const drop = (this.legDrop(C.tLx, C.tLz, C.sL) + this.legDrop(C.tRx, C.tRz, C.sR)) / 2;
+    const hipTarget = air ? 0.95 * this.k - 0.1 : drop + (ski ? 0.12 : 0.135) + C.hipY;
+    this.hips.position.y += (hipTarget - this.hips.position.y) * Math.min(1, dt * (air ? 6 : 18));
 
-    if (p.uber) this.uberPose(p.uber, Math.min(1, p.uberT / p.uber.time), p.t);
+    let gearOff = false;
+    if (p.uber) gearOff = this.uberPose(p.uber, Math.min(1, p.uberT / p.uber.time), t);
     if (p.crashing) {
-      const t = p.tumble;
-      const k = Math.max(0, 1 - t * 0.9);
-      sp.rotation.x = t * 9 * k + (1 - k) * 1.4;
-      sp.rotation.z = Math.sin(t * 7) * 0.8 * k;
+      const tt = p.tumble;
+      const k = Math.max(0, 1 - tt * 0.9);
+      sp.rotation.set(tt * 9 * k + (1 - k) * 1.4, p.spin, Math.sin(tt * 7) * 0.8 * k);
       sp.position.y = 0.9 - (1 - k) * 0.6;
       this.armL.rotation.set(-2.6, 0, -1);
       this.armR.rotation.set(-2.6, 0, 1);
       this.thighL.rotation.x = 0.4;
       this.thighR.rotation.x = -0.6;
-      this.boardG.position.y = -0.9 + Math.sin(t * 5) * 0.3 * k;
+      this.boardG.position.set(Math.sin(tt * 3) * 0.6 * k, -0.9 + Math.sin(tt * 5) * 0.3 * k, 0);
+      this.boardG.rotation.set(tt * 6 * k, tt * 4 * k, 0);
+      if (ski) {
+        this.skiL.position.set(-0.15, 0, 0.1);
+        this.skiR.position.set(0.15, 0, 0.1);
+        this.skiL.rotation.set(0, 0, 0);
+        this.skiR.rotation.set(0, 0, 0);
+      }
+      return;
     }
+    if (!gearOff) this.gearToFeet(C, c);
   }
 
-  private grabPose(bits: number, k: number): void {
-    // reach a hand toward the board: nose, tail, toe side or heel side
-    const reach = 2.4 * k;
-    if (bits & 1 || bits & 4) this.armR.rotation.x = reach * 0.4 - 0.2;
-    if (bits & 2 || bits & 8) this.armL.rotation.x = reach * 0.4 - 0.2;
-    if (bits & 1) this.armR.rotation.set(0.9 * k, 0, 0.2);
-    if (bits & 2) this.armL.rotation.set(0.9 * k, 0, -0.2);
-    if (bits & 4) {
-      this.armR.rotation.set(0.5 * k, 0, 1.2 * k);
-      this.thighR.rotation.x -= 0.6 * k;
+  /** put the board (or each ski) under the boots */
+  private gearToFeet(C: J, c: number): void {
+    this.root.updateMatrixWorld(true);
+    this.footL.getWorldPosition(V1);
+    this.footR.getWorldPosition(V2);
+    this.spinner.worldToLocal(V1);
+    this.spinner.worldToLocal(V2);
+    const B = this.boardG;
+    if (this.ski) {
+      B.position.set(0, 0, 0);
+      B.rotation.set(0, 0, 0);
+      const neutral = c * 1.45 * 0.42;
+      const pitchL = C.tLx + C.sL - neutral;
+      const pitchR = C.tRx + C.sR - neutral;
+      this.skiL.position.copy(V1);
+      this.skiR.position.copy(V2);
+      // the ski follows the boot, softened (an ankle), never pointing straight up or down
+      const clampP = (x: number) => Math.max(-0.75, Math.min(0.75, -x * 0.55));
+      this.skiL.rotation.set(clampP(pitchL), C.skL, 0, 'YXZ');
+      this.skiR.rotation.set(clampP(pitchR), C.skR, 0, 'YXZ');
+      return;
     }
-    if (bits & 8) {
-      this.armL.rotation.set(0.5 * k, 0, -1.2 * k);
-      this.thighL.rotation.x -= 0.6 * k;
+    // the board runs from the rear boot to the front boot
+    V3.subVectors(V1, V2);
+    if (V3.lengthSq() < 1e-6) V3.set(0, 0, 1);
+    V3.normalize();
+    // a board never tips past ~35 degrees from the feet alone (tweaks add their own twist)
+    const lim = 0.6;
+    if (Math.abs(V3.y) > Math.sin(lim)) {
+      const h = Math.hypot(V3.x, V3.z) || 1;
+      const k = Math.cos(lim) / h;
+      V3.set(V3.x * k, Math.sign(V3.y) * Math.sin(lim), V3.z * k);
     }
-    this.foreL.rotation.x = -0.2;
-    this.foreR.rotation.x = -0.2;
-    // tweak: the board twists with the grab
-    this.boardG.rotation.z = (bits & 3 ? 0.35 : -0.3) * k;
-    this.boardG.rotation.x = (bits & 12 ? 0.3 : 0) * k;
-    if (this.ski && bits & 6) {
-      // iron cross / daffy style: the skis cross or split
-      this.boardG.rotation.y = 0.5 * k;
-    }
+    Q1.setFromUnitVectors(ZAX, V3);
+    Q2.setFromAxisAngle(ZAX, C.bRoll);
+    Q1.multiply(Q2);
+    Q2.setFromAxisAngle(XAX, C.bPitch);
+    Q1.multiply(Q2);
+    B.quaternion.copy(Q1);
+    B.position.addVectors(V1, V2).multiplyScalar(0.5);
   }
 
-  private uberPose(u: Uber, t: number, now: number): void {
-    const s = Math.sin(t * Math.PI);
+  /** the Ubers: the board or skis come off. Returns true (gear placed here, not under the feet). */
+  private uberPose(u: Uber, t: number, now: number): boolean {
+    const s = smooth(Math.min(1, Math.sin(t * Math.PI) * 1.6));
     const sp = this.spinner;
     const B = this.boardG;
+    const ski = this.ski;
+    if (ski) {
+      // the skis travel together, side by side
+      this.skiL.position.set(-0.15, 0, 0.1);
+      this.skiR.position.set(0.15, 0, 0.1);
+      this.skiL.rotation.set(0, 0, 0);
+      this.skiR.rotation.set(0, 0, 0);
+    }
+    // gear pose in the rider's own space (so it can stay put while the rider tumbles), then into the spinner's
+    const gp = V1.set(0, 0, 0);
+    E1.set(0, 0, 0);
+    const legs = (a: number, b: number) => {
+      this.thighL.rotation.x = a;
+      this.thighR.rotation.x = b;
+    };
     switch (u.anim) {
       case 'boardSpin':
-        B.position.set(Math.cos(t * 12) * 0.9 * s, -0.9 + s * 0.4, Math.sin(t * 12) * 0.9 * s);
-        B.rotation.set(t * 10, t * 6, 0);
-        this.armL.rotation.set(-1.5, 0, -1.2);
-        this.armR.rotation.set(-1.5, 0, 1.2);
-        break;
-      case 'handplant':
-        sp.rotation.x = Math.PI * s;
-        this.armL.rotation.set(-2.9 * s, 0, -0.2);
-        this.armR.rotation.set(-2.9 * s, 0, 0.2);
-        this.thighL.rotation.x = -0.2;
-        this.thighR.rotation.x = 0.2;
-        break;
-      case 'superman':
-        this.body.rotation.x = -1.3 * s;
-        this.body.position.z = -0.6 * s;
-        B.position.set(0, -0.9 + 1.1 * s, 0.9 * s);
-        this.armL.rotation.set(-2.8 * s, 0, -0.1);
-        this.armR.rotation.set(-2.8 * s, 0, 0.1);
-        this.thighL.rotation.x = 0.1;
-        this.thighR.rotation.x = 0.1;
-        this.shinL.rotation.x = 0;
-        this.shinR.rotation.x = 0;
+        // the board orbits the rider's waist while they tuck
+        gp.set(Math.cos(t * 16) * 1.0 * s, 0.9 * s, Math.sin(t * 16) * 1.0 * s);
+        E1.set(t * 3, t * 16, 0);
+        this.armL.rotation.set(-0.3, 0, -1.5 * s);
+        this.armR.rotation.set(-0.3, 0, 1.5 * s);
+        legs(-1.6 * s, -1.6 * s);
+        this.shinL.rotation.x = this.shinR.rotation.x = 2.2 * s;
         break;
       case 'helicopter':
-        B.position.set(0, -0.9 + s * 2.6, 0);
-        B.rotation.set(0, now * 20, 0);
-        this.armL.rotation.set(-3.0 * s, 0, -0.2);
-        this.armR.rotation.set(-3.0 * s, 0, 0.2);
-        this.thighL.rotation.x = -0.3 + Math.sin(now * 14) * 0.6 * s;
-        this.thighR.rotation.x = -0.3 - Math.sin(now * 14) * 0.6 * s;
+        // the board spins overhead like a rotor, legs pedalling
+        gp.set(0, 2.55 * s, 0);
+        E1.set(0, now * 22, 0);
+        this.armL.rotation.set(-3.0 * s, 0, -0.15);
+        this.armR.rotation.set(-3.0 * s, 0, 0.15);
+        legs(-0.4 + Math.sin(now * 14) * 0.7 * s, -0.4 - Math.sin(now * 14) * 0.7 * s);
+        break;
+      case 'superman':
+        // flying flat out behind the board, holding it out in front
+        this.body.rotation.x = -1.35 * s;
+        this.body.position.z = -0.5 * s;
+        gp.set(0, 1.05 * s, 1.25 * s);
+        E1.set(-0.3 * s, 0, 0);
+        this.armL.rotation.set(-2.9 * s, 0, -0.15);
+        this.armR.rotation.set(-2.9 * s, 0, 0.15);
+        legs(0.15 * s, 0.25 * s);
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.1;
+        break;
+      case 'guitar':
+        // the board becomes a guitar; strum, headbang, one knee up
+        gp.set(0.35 * s, 1.0 * s, 0.35 * s);
+        E1.set(0, 0.3, 1.25 * s);
+        this.armR.rotation.set(-0.7 + Math.sin(now * 28) * 0.35 * s, 0, 0.2);
+        this.foreR.rotation.x = -1.2;
+        this.armL.rotation.set(-0.5 * s, 0, -1.35 * s);
+        this.head.rotation.x = Math.sin(now * 14) * 0.45 * s;
+        legs(-1.5 * s, -0.2);
+        this.shinL.rotation.x = 2.0 * s;
         break;
       case 'splits':
-        this.thighL.rotation.z = -1.4 * s;
-        this.thighR.rotation.z = 1.4 * s;
-        this.thighL.rotation.x = 0;
-        this.thighR.rotation.x = 0;
-        this.shinL.rotation.x = 0;
-        this.shinR.rotation.x = 0;
+        // full splits; the board drops away beneath, spinning
+        this.thighL.rotation.set(0, 0, -1.45 * s);
+        this.thighR.rotation.set(0, 0, 1.45 * s);
+        this.shinL.rotation.x = this.shinR.rotation.x = 0;
         this.armL.rotation.set(0, 0, -1.6 * s);
         this.armR.rotation.set(0, 0, 1.6 * s);
-        B.position.set(0, -0.9 - 0.6 * s, 0);
-        B.rotation.set(0, t * 6, 0);
+        gp.set(0, -0.9 * s, 0);
+        E1.set(0, t * 9, 0);
         break;
       case 'moonwalk':
-        this.thighL.rotation.x = Math.sin(now * 16) * 0.9 * s;
-        this.thighR.rotation.x = -Math.sin(now * 16) * 0.9 * s;
-        this.armL.rotation.set(Math.sin(now * 16) * 1.2 * s, 0, -0.3);
-        this.armR.rotation.set(-Math.sin(now * 16) * 1.2 * s, 0, 0.3);
-        B.position.set(0, -0.9 - 0.4 * s, 0);
-        B.rotation.set(0, 0, t * 12);
+        // running on air while the board kickflips underneath
+        legs(Math.sin(now * 15) * 1.0 * s - 0.3, -Math.sin(now * 15) * 1.0 * s - 0.3);
+        this.shinL.rotation.x = 0.6 + Math.max(0, Math.sin(now * 15)) * 1.4 * s;
+        this.shinR.rotation.x = 0.6 + Math.max(0, -Math.sin(now * 15)) * 1.4 * s;
+        this.armL.rotation.set(Math.sin(now * 15) * 1.1 * s, 0, -0.3);
+        this.armR.rotation.set(-Math.sin(now * 15) * 1.1 * s, 0, 0.3);
+        gp.set(0, -0.7 * s, 0.4 * s);
+        E1.set(0, 0, t * 14);
+        break;
+      case 'handstand':
+        // upside down, doing a handstand on the board held up in the air
+        sp.rotation.x += Math.PI * s;
+        this.armL.rotation.set(-3.05 * s, 0, -0.1);
+        this.armR.rotation.set(-3.05 * s, 0, 0.1);
+        this.foreL.rotation.x = this.foreR.rotation.x = 0;
+        legs(0.25 * Math.sin(now * 6) * s, -0.25 * Math.sin(now * 6) * s);
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.1;
+        // upside down the hands are near the feet's old height: the board goes there
+        gp.set(0, -0.45 * s, 0);
+        E1.set(0, 0, 0);
         break;
       case 'cannonball':
-        sp.rotation.x = t * Math.PI * 4;
-        this.thighL.rotation.x = -2.2 * s;
-        this.thighR.rotation.x = -2.2 * s;
-        this.shinL.rotation.x = 2.4 * s;
-        this.shinR.rotation.x = 2.4 * s;
-        this.armL.rotation.set(1.2 * s, 0, 0.4);
-        this.armR.rotation.set(1.2 * s, 0, -0.4);
+        // balled up and tumbling, the board orbiting the other way
+        sp.rotation.x += t * Math.PI * 4;
+        legs(-2.2 * s, -2.2 * s);
+        this.shinL.rotation.x = this.shinR.rotation.x = 2.5 * s;
+        this.armL.rotation.set(-0.9 * s, 0, 0.5);
+        this.armR.rotation.set(-0.9 * s, 0, -0.5);
+        gp.set(0, 0.9 + Math.cos(t * 12) * 1.3 * s - 0.9, Math.sin(t * 12) * 1.3 * s);
+        E1.set(-t * 12, 0, 0);
         break;
       case 'tornado':
-        sp.rotation.y = t * Math.PI * 6;
-        sp.rotation.z = s * 0.9;
+        // spinning like a top, the board flung out at arm's length
+        sp.rotation.y += t * Math.PI * 6;
+        sp.rotation.z = s * 0.7;
         this.armL.rotation.set(0, 0, -1.6 * s);
-        this.armR.rotation.set(0, 0, 1.6 * s);
+        this.armR.rotation.set(-0.2, 0, 1.6 * s);
+        gp.set(Math.cos(t * Math.PI * 6) * 1.4 * s, 0.9 * s, -Math.sin(t * Math.PI * 6) * 1.4 * s);
+        E1.set(0, t * Math.PI * 6, 1.4 * s);
+        break;
+      case 'surfer':
+        // the board is kicked out ahead; the rider layout-flips over it and lands back on
+        sp.rotation.x += t * Math.PI * 2;
+        this.armL.rotation.set(0, 0, -1.5 * s);
+        this.armR.rotation.set(0, 0, 1.5 * s);
+        legs(0.1, 0.1);
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.15;
+        gp.set(0, -0.3 * s, 0.6 * s);
+        E1.set(0, 0, 0);
         break;
     }
+    // gear transform in rider space -> spinner space
+    sp.updateMatrix();
+    M1.compose(gp, Q1.setFromEuler(E1), V2.set(1, 1, 1));
+    M2.copy(sp.matrix).invert().multiply(M1);
+    M2.decompose(B.position, B.quaternion, V3);
+    return true;
   }
 
   dispose(): void {

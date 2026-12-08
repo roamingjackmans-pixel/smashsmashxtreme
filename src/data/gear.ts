@@ -34,9 +34,10 @@ export const gearById = (id: string): Gear | undefined => GEAR.find((g) => g.id 
 export const gearFor = (d: Discipline): Gear[] => GEAR.filter((g) => g.discipline === d);
 export const defaultGear = (d: Discipline): string => (d === 'board' ? 'b-plank' : 's-rent');
 
-export function withGear(base: Stats, gearId: string | undefined): Stats {
+export function withGear(base: Stats, gearId: string | undefined, up?: Partial<Stats>): Stats {
   const g = gearId ? gearById(gearId) : undefined;
   const out = { ...base };
+  if (up) for (const [k, v] of Object.entries(up)) out[k as keyof Stats] = Math.min(12, out[k as keyof Stats] + (v ?? 0));
   if (g) for (const [k, v] of Object.entries(g.bonus)) out[k as keyof Stats] = Math.min(12, out[k as keyof Stats] + (v ?? 0));
   return out;
 }

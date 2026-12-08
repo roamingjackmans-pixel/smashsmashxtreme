@@ -1,7 +1,10 @@
 // Bots: pick a line (ramps, rails, item boxes, the inside of turns), dodge rocks, trick to fit the air they get,
 // boost and use items. `skill` (0-1) is how well they do all of it.
 import type { Input, RState, Sim } from './sim';
-import { noInput } from './sim';
+import { airRates, noInput } from './sim';
+import { UBER_BITS } from '../data/riders';
+
+const GRABS = [1, 2, 4, 8, 5, 3, 10, 12];
 
 export function botInput(sim: Sim, r: RState, dt: number): Input {
   const inp = noInput();
@@ -25,7 +28,7 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
       }
       // pre-wind before the lip
       const lip = rp.s0 + rp.len;
-      if (r.s > lip - r.v * (0.35 + 0.25 * sk) && r.s < lip && Math.abs(r.x - (rp.x0 + rp.x1) / 2) < (rp.x1 - rp.x0) / 2) inp.jump = r.s < lip - 0.6;
+      if (r.s > lip - r.v * (0.45 + 0.25 * sk) && r.s < lip && Math.abs(r.x - (rp.x0 + rp.x1) / 2) < (rp.x1 - rp.x0) / 2) inp.jump = r.s < lip - 0.6;
     }
     if (showoff || sk > 0.5)
       for (const rl of T.rails) {
@@ -62,36 +65,55 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
     if (r.xtreme && !showoff) inp.boost = true;
     // shove a neighbour now and then
     if (!showoff && sk > 0.4 && sim.clock > 12) for (const o of sim.riders) if (o !== r && Math.abs(o.s - r.s) < 2.5 && Math.abs(o.x - r.x) < 2.2 && sim.rnd() < 0.0025) inp.shove = true;
-    // plan the next air
-    b.plan = 0;
+    // crouched for a jump: choose the trick now and wind up for it with the stick
+    if (inp.jump) {
+      if (b.plan !== 1) {
+        b.plan = 1;
+        const R = sim.rnd;
+        b.spinDir = R() < 0.5 ? -1 : 1;
+        b.flipDir = R() < 0.3 + sk * 0.3 ? (R() < 0.6 ? -1 : 1) : 0;
+      }
+      if (b.flipDir) {
+        inp.up = b.flipDir;
+        inp.steer = 0;
+      } else inp.steer = b.spinDir;
+    } else if (r.charge <= 0) b.plan = 0;
   } else {
     // in the air: how long until we land?
-    const g = 15 * (1.08 - r.stats.air * 0.022);
-    let h = r.y - T.groundY(r.s + r.v * 0.6, r.x);
+    const g = 15 * (1.12 - r.stats.air * 0.02);
+    const h = r.y - T.groundY(r.s + r.v * 0.6, r.x);
     const tLand = (r.vy + Math.sqrt(Math.max(0, r.vy * r.vy + 2 * g * Math.max(0, h)))) / g;
-    if (b.plan === 0) {
-      b.plan = 1;
-      const R = sim.rnd;
-      b.spinDir = R() < 0.5 ? -1 : 1;
-      b.flipDir = R() < 0.25 + sk * 0.25 && tLand > 1.4 ? (R() < 0.5 ? 1 : -1) : 0;
-      b.grab = [1, 2, 4, 8, 3, 5, 9, 6, 10, 12][Math.floor(R() * 10)];
-      b.uber = r.xtreme && tLand > r.rider.ubers[0].time + 0.3 && R() < 0.8;
-      if (b.uber) b.grab = [1, 2, 4, 8][Math.floor(R() * 4)];
+    const R = sim.rnd;
+    const rates = airRates(r);
+    const sr = r.chamber === 2 ? 0 : r.chamber === 1 ? rates.spin : rates.spin * 0.5;
+    const fr = r.chamber === 2 ? rates.flip : r.chamber === 1 ? rates.flip * 0.35 : rates.flip * 0.5;
+    if (b.plan !== 2) {
+      b.plan = 2;
+      b.grab = GRABS[Math.floor(R() * GRABS.length)];
+      b.tweakAt = sk > 0.35 && R() < 0.4 + sk * 0.4 ? 0.25 + R() * 0.3 : 99;
+      // an Uber that fits this air
+      b.uber = -1;
+      if (r.xtreme && R() < 0.85) {
+        const fits = r.rider.ubers.map((u, i) => [i, u.time / (0.85 + r.stats.tricks * 0.03)] as const).filter(([, d]) => d + 0.3 < tLand);
+        if (fits.length) b.uber = fits[Math.floor(R() * fits.length)][0];
+      }
+      if (!r.chamber && R() < 0.6) b.spinDir = R() < 0.5 ? -1 : 1;
     }
-    const spinRate = 5 + r.stats.tricks * 0.6;
-    const margin = 0.35 - sk * 0.2 + (sim.rnd() < 0.002 * (1 - sk) ? 0.6 : 0);
-    if (b.uber && r.uber < 0 && !r.uberUsed) {
+    const margin = 0.35 - sk * 0.2 + (R() < 0.002 * (1 - sk) ? 0.6 : 0);
+    if (b.uber >= 0 && r.uber < 0 && !r.uberUsed) {
       inp.boost = true;
-      inp.grabs = b.grab;
+      inp.grabs = UBER_BITS[b.uber];
     } else if (r.uber < 0) {
-      // keep spinning while the rest of the spin fits; grab in the middle of the air
-      const half = Math.PI / spinRate;
-      if (tLand > half + margin + 0.1) inp.steer = b.spinDir;
-      if (b.flipDir && tLand > (2 * Math.PI) / (4 + r.stats.tricks * 0.38) * 0.6 + margin) inp.up = b.flipDir;
-      if (r.airT > 0.15 && tLand > 0.35 + margin && (showoff || sk > 0.3)) inp.grabs = b.grab;
+      // keep the rotation going while the rest of it fits
+      if (r.chamber === 2) {
+        if (tLand > (2 * Math.PI) / fr + margin) inp.up = b.flipDir || r.chDir;
+        if (tLand < 0.45 && sk > 0.5) inp.steer = b.spinDir * 0.6;
+      } else if (sr > 0 && tLand > Math.PI / sr + margin + 0.1) inp.steer = b.spinDir;
+      if (r.airT > 0.15 && tLand > 0.35 + margin && (showoff || sk > 0.3)) {
+        inp.grabs = b.grab;
+        if (r.grabTime > b.tweakAt && tLand > 0.45 + margin) inp.boost = true;
+      }
     }
-    h = 0;
-    void h;
   }
   // items
   if (r.item && r.roll <= 0) {

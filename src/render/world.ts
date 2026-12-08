@@ -214,11 +214,12 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
       for (let s = rl.s0; s <= rl.s1 + 0.01; s += 2) {
         const x = T.railX(rl, s);
         const by = T.baseY(s, x);
-        T.world(s, x, by + rl.h, tmp);
+        const rh = T.railH(rl, s);
+        T.world(s, x, by + rh, tmp);
         pts.push(new THREE.Vector3(tmp.x, tmp.y, tmp.z));
         if (Math.round(s - rl.s0) % 6 === 0) {
           T.world(s, x, by, tmp);
-          posts.push(new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y + rl.h / 2, tmp.z), new THREE.Quaternion(), new THREE.Vector3(1, rl.h, 1)));
+          posts.push(new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y + rh / 2, tmp.z), new THREE.Quaternion(), new THREE.Vector3(1, rh, 1)));
         }
       }
       const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.08, 6);

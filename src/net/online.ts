@@ -274,7 +274,7 @@ export class Online {
 
 // a rider's state as numbers: [idx, s, x, y, head, v, vy, flags, spin, flip, grab, uber, uberT, tumble, lean, charge, score, finishT, letters]
 function pack(r: RState): number[] {
-  const flags = (r.grounded ? 1 : 0) | (r.grind >= 0 ? 2 : 0) | (r.crash > 0 ? 4 : 0) | (r.finished ? 8 : 0) | (r.shield > 0 ? 16 : 0) | (r.spinout > 0 ? 32 : 0) | (r.xtreme ? 64 : 0) | (r.boosting ? 128 : 0) | (r.rocket > 0 ? 256 : 0);
+  const flags = (r.grounded ? 1 : 0) | (r.grind >= 0 ? 2 : 0) | (r.crash > 0 ? 4 : 0) | (r.finished ? 8 : 0) | (r.shield > 0 ? 16 : 0) | (r.spinout > 0 ? 32 : 0) | (r.xtreme ? 64 : 0) | (r.boosting ? 128 : 0) | (r.rocket > 0 ? 256 : 0) | (r.tweak ? 512 : 0);
   const f = (n: number) => Math.round(n * 100) / 100;
   return [r.idx, f(r.s), f(r.x), f(r.y), f(r.head), f(r.v), f(r.vy), flags, f(r.spin), f(r.flip), r.grab, r.uber, f(r.uberT), f(r.tumble), f(r.lean), f(r.charge), r.score, f(r.finishT), r.letters];
 }
@@ -297,6 +297,7 @@ function unpack(r: RState, d: number[], now: number): void {
   r.xtreme = !!(fl & 64);
   r.boosting = !!(fl & 128);
   r.rocket = fl & 256 ? 0.5 : 0;
+  r.tweak = !!(fl & 512);
   r.spin = d[8];
   r.flip = d[9];
   r.grab = d[10];
