@@ -710,37 +710,6 @@ export class Sim {
     void w;
   }
 
-  /** no hands on the turn (during an Uber): any spin or flip carries on to the next clean landing angle and stops */
-  private squareUp(r: RState, dt: number): void {
-    r.spinHeld = r.flipHeld = false;
-    const rates = airRates(r);
-    const settle = (a: number, v: number, unit: number, slow: number): [number, number] => {
-      const off = a - Math.round(a / unit) * unit;
-      if (Math.abs(off) < 1e-4 && v === 0) return [Math.round(a / unit) * unit, 0];
-      // keep going the way it was turning (or, if it had stopped short, the shorter way round)
-      const dir = v !== 0 ? Math.sign(v) : -Math.sign(off);
-      const target = dir > 0 ? Math.ceil(a / unit - 1e-4) * unit : Math.floor(a / unit + 1e-4) * unit;
-      const speed = Math.max(Math.abs(v), slow);
-      const next = a + dir * speed * dt;
-      if ((dir > 0 && next >= target) || (dir < 0 && next <= target)) return [target, 0];
-      return [next, dir * speed];
-    };
-    [r.spin, r.spinV] = settle(r.spin, r.spinV, Math.PI, rates.spin * 0.5);
-    [r.flip, r.flipV] = settle(r.flip, r.flipV, 2 * Math.PI, rates.flip * 0.5);
-    // a flick still turning plays out too
-    const fr = 11 * dt;
-    if (r.flickSpin) {
-      const d = Math.sign(r.flickSpin) * Math.min(Math.abs(r.flickSpin), fr);
-      r.spin += d;
-      r.flickSpin -= d;
-    }
-    if (r.flickFlip) {
-      const d = Math.sign(r.flickFlip) * Math.min(Math.abs(r.flickFlip), fr);
-      r.flip += d;
-      r.flickFlip -= d;
-    }
-  }
-
   /** a chambered jump (off the snow or a rail): wound up with the stick while crouched, it leaves already turning */
   private chamberJump(r: RState, charged: number): void {
     if (charged > 0.25 && Math.max(Math.abs(r.chFlip), Math.abs(r.chSpin)) > 0.5) {
@@ -831,12 +800,10 @@ export class Sim {
         }
       }
     }
-    if (r.uber >= 0) {
-      r.uberT += dt * uberRate(st);
-      // a spin or flip still turning when the Uber started finishes itself to the next clean landing, like any trick
-      // you let go of (the stick does not turn you during an Uber)
-      this.squareUp(r, dt);
-    } else {
+    if (r.uber >= 0) r.uberT += dt * uberRate(st);
+    // spins and flips work the same with or without an Uber going: hold to keep turning, let go and it finishes to the
+    // next clean landing (an Uber never stops a spin or flip you are in)
+    {
       // how fast: the rider's tricks stat, and whether the jump was chambered
       const rates = airRates(r);
       let spinRate = rates.spin;
@@ -896,13 +863,15 @@ export class Sim {
         r.flip += d;
         r.flickFlip -= d;
       }
-      // grabs, and X / boost while holding one tweaks it (not while an Uber is being called)
-      r.grab = r.uberWait >= 0 ? 0 : g;
-      r.tweak = r.grab !== 0 && inp.boost;
-      if (r.grab) {
-        if (!r.grabsUsed.includes(r.grab)) r.grabsUsed.push(r.grab);
-        r.grabTime += dt;
-        if (r.tweak) r.tweakTime += dt;
+      // grabs, and X / boost while holding one tweaks it (not while an Uber is being called or done: its buttons are the Uber)
+      if (r.uber < 0) {
+        r.grab = r.uberWait >= 0 ? 0 : g;
+        r.tweak = r.grab !== 0 && inp.boost;
+        if (r.grab) {
+          if (!r.grabsUsed.includes(r.grab)) r.grabsUsed.push(r.grab);
+          r.grabTime += dt;
+          if (r.tweak) r.tweakTime += dt;
+        }
       }
     }
     // rails catch you on the way down

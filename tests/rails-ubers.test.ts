@@ -248,31 +248,37 @@ describe('balance on rails', () => {
   });
 });
 
-describe('Ubers square up a turn already going', () => {
-  for (const [name, setup] of [
-    ['mid-spin', (r: RState) => ((r.spin = 1.1), (r.spinV = 4))],
-    ['mid-flip', (r: RState) => ((r.flip = 2.4), (r.flipV = -3))],
-    ['a spin stopped short', (r: RState) => ((r.spin = 2.0), (r.spinV = 0))],
+describe('spins and flips carry on through an Uber', () => {
+  for (const [name, hold] of [
+    ['a spin', { steer: 1 }],
+    ['a back flip', { up: -1 }],
+    ['a spin and a flip', { steer: -1, up: 1 }],
   ] as const)
-    it(`started ${name}, it still lands clean`, () => {
+    it(`${name} held into an Uber keeps turning, and let go early it lands clean`, () => {
       const { r, step } = one('roxy');
       step({}, 10);
       r.grounded = false;
       r.y += 40;
       r.vy = 0;
+      r.airT = 0.3;
       r.xtreme = true;
       r.xtremeT = 15;
-      setup(r);
-      r.spinHeld = r.flipHeld = true;
-      step({ boost: true, grabs: UBER_BITS[3] }, 10);
+      // turning, then the Uber called while still holding the turn
+      step(hold, 12);
+      const before = { spin: r.spin, flip: r.flip };
+      step({ ...hold, boost: true, grabs: UBER_BITS[3] }, 10);
       expect(r.uber).toBe(3);
+      step(hold, 30);
+      // it kept turning through the Uber
+      const turned = Math.max(Math.abs(r.spin - before.spin), Math.abs(r.flip - before.flip));
+      expect(turned).toBeGreaterThan(1.5);
+      // let go well before landing: it finishes the turn and lands
       let crashed = false;
-      for (let i = 0; i < 600 && !r.grounded; i++) {
-        // turning the stick all through it changes nothing
-        step({ steer: 1 });
+      for (let i = 0; i < 900 && !r.grounded; i++) {
+        step({});
         crashed ||= r.crash > 0;
       }
       expect(crashed || r.crash > 0).toBe(false);
-      expect(Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI)).toBeLessThan(0.01);
+      expect(r.grounded).toBe(true);
     });
 });
