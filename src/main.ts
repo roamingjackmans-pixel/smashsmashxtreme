@@ -692,7 +692,7 @@ function handleEvent(e: SimEvent): void {
     }
     case 'hit': {
       const v = sim.riders[e.r];
-      if (v) view.burst(v, e.blocked ? 0x7fe9ff : 0xffffff, 30);
+      if (v && e.by !== 'shove') view.burst(v, e.blocked ? 0x7fe9ff : e.by === 'yeti' ? 0xff4d6d : 0xbfefff, 14);
       if (mine) {
         if (e.blocked) sfx.shield();
         else {

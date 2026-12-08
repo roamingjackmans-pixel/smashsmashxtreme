@@ -61,7 +61,7 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
     if (!showoff && r.boost > 0.25 + (1 - sk) * 0.3 && Math.abs(r.head) < 0.3) inp.boost = true;
     if (r.xtreme && !showoff) inp.boost = true;
     // shove a neighbour now and then
-    if (!showoff && sk > 0.4 && sim.clock > 6) for (const o of sim.riders) if (o !== r && Math.abs(o.s - r.s) < 2.5 && Math.abs(o.x - r.x) < 2.2 && sim.rnd() < 0.004) inp.shove = true;
+    if (!showoff && sk > 0.4 && sim.clock > 12) for (const o of sim.riders) if (o !== r && Math.abs(o.s - r.s) < 2.5 && Math.abs(o.x - r.x) < 2.2 && sim.rnd() < 0.0025) inp.shove = true;
     // plan the next air
     b.plan = 0;
   } else {

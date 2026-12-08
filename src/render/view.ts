@@ -102,7 +102,7 @@ export class View {
   riders: RiderView[] = [];
   projMeshes = new Map<number, THREE.Object3D>();
   spray = new Particles(700, 0.32, false);
-  sparks = new Particles(400, 0.7, true);
+  sparks = new Particles(400, 0.45, true);
   fall: THREE.Points | null = null;
   camS = 0;
   camX = 0;
@@ -238,7 +238,7 @@ export class View {
     if (!this.sim) return;
     this.sim.track.world(r.s, r.x, r.y + 1, tmp);
     const c = new THREE.Color(color);
-    for (let i = 0; i < n; i++) this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 10, Math.random() * 8, (Math.random() - 0.5) * 10, 0.6 + Math.random() * 0.6, c);
+    for (let i = 0; i < n; i++) this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 7, 2 + Math.random() * 5, (Math.random() - 0.5) * 7, 0.35 + Math.random() * 0.3, c);
   }
 
   render(dt: number): void {
