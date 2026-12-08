@@ -38,7 +38,7 @@ export const ITEM_INFO: Record<ItemKind, { name: string; icon: string; tip: stri
   comet: { name: 'Frost Comet', icon: '☄️', tip: 'Arcs over everyone and lands on whoever is in 1st' },
   penguins: { name: 'Penguin Parade', icon: '🐧', tip: 'A line of penguins waddles across the trail ahead' },
   moon: { name: 'Moon Boots', icon: '🌙', tip: 'Low gravity: huge air for a while' },
-  portal: { name: 'Snow Portal', icon: '🌀', tip: 'Last place only: swap places with whoever is in 1st' },
+  portal: { name: 'Snow Portal', icon: '🌀', tip: 'Last place only: swap places with a random rider ahead of you' },
   decoy: { name: 'Decoy Gem', icon: '🎁', tip: 'Leaders only: a fake mystery gem dropped behind you' },
   magnet: { name: 'Snow Magnet', icon: '🧲', tip: 'Drags you up to the rider ahead' },
 };
@@ -1124,8 +1124,10 @@ export class Sim {
         fire.proj[0].target = target.idx;
       }
     } else if (it === 'portal') {
-      const target = this.leaderFor(r);
-      if (target && target.s > r.s) {
+      // swap places with any one of the riders still racing ahead of you, picked at random
+      const ahead = this.riders.filter((o) => o !== r && !o.finished && o.s > r.s);
+      const target = ahead.length ? ahead[Math.floor(this.rnd() * ahead.length)] : null;
+      if (target) {
         const mine = { s: r.s, x: r.x, y: r.y };
         r.s = target.s;
         r.x = target.x;
@@ -1146,7 +1148,7 @@ export class Sim {
     this.onFire?.(fire);
   }
 
-  /** the Snow Portal: the leader is sent back to where the caster was */
+  /** the Snow Portal: the rider it picked is sent back to where the caster was */
   portalTo(o: RState, to: { s: number; x: number; y: number }, from: RState | null): void {
     if (!o.local) {
       this.onRemoteHit?.(o, 'portal', from, to);

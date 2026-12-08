@@ -1,13 +1,13 @@
 // Mystery gems: the further back, the stronger. Leaders never see the back-only items and the back never sees the
 // leaders' decoy. The Yeti Rampage runs at 150 km/h and flattens whoever it meets; the Frost Comet lands on the
-// leader; the Snow Portal swaps you with 1st.
+// leader; the Snow Portal swaps you with a random rider ahead.
 import { describe, expect, it } from 'vitest';
 import { COURSES } from '../src/data/courses';
 import { RIDERS } from '../src/data/riders';
 import { noInput, Sim, type ItemKind, type Input } from '../src/game/sim';
 
-function field(n = 6) {
-  const sim = new Sim(COURSES[0], 'race', true, RIDERS.slice(0, n).map((r) => ({ riderId: r.id, name: r.name, outfit: 0, gear: 'b-plank', local: true, human: false, bot: true })), 3);
+function field(n = 6, seed = 3) {
+  const sim = new Sim(COURSES[0], 'race', true, RIDERS.slice(0, n).map((r) => ({ riderId: r.id, name: r.name, outfit: 0, gear: 'b-plank', local: true, human: false, bot: true })), seed);
   sim.countdown = 0;
   return sim;
 }
@@ -70,17 +70,26 @@ describe('the wild items', () => {
     }
     expect(hit).toBe(true);
   });
-  it('a Snow Portal swaps you with 1st', () => {
-    const sim = field(3);
-    run(sim, 30);
-    const [a, , c] = sim.riders;
-    c.s = a.s + 300;
-    sim.places();
-    const before = { a: a.s, c: c.s };
-    a.item = 'portal';
-    a.ammo = 1;
-    sim.useItem(a);
-    expect(a.s).toBeCloseTo(before.c, 0);
-    expect(c.s).toBeCloseTo(before.a, 0);
+  it('a Snow Portal swaps you with a random rider ahead, not always 1st', () => {
+    const hit = new Set<number>();
+    for (let k = 0; k < 40; k++) {
+      const sim = field(4, 100 + k);
+      run(sim, 30 + k);
+      const [a, b, c, d] = sim.riders;
+      b.s = a.s + 100;
+      c.s = a.s + 200;
+      d.s = a.s + 300;
+      sim.places();
+      const before = sim.riders.map((o) => o.s);
+      a.item = 'portal';
+      a.ammo = 1;
+      sim.useItem(a);
+      // exactly one of the others traded places with a
+      const moved = [b, c, d].filter((o) => Math.abs(o.s - before[0]) < 1);
+      expect(moved.length).toBe(1);
+      expect(a.s).toBeCloseTo(before[moved[0].idx], 0);
+      hit.add(moved[0].idx);
+    }
+    expect(hit.size).toBe(3);
   });
 });
