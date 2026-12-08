@@ -1,7 +1,8 @@
 // The one WebGL renderer: draws a Sim (riders, items, effects) with a chase camera, or the Locker showroom.
 import * as THREE from 'three';
 import { riderById } from '../data/riders';
-import { AVALANCHE_SPRAY, type RState, type Sim } from '../game/sim';
+import { AVALANCHE_SPRAY, uberRate, type RState, type Sim } from '../game/sim';
+import { airLeft, uberPace } from './uberPace';
 import { buildWorld, type WorldBits } from './world';
 import { mat, RiderModel, setEnvMap } from './riderModel';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -134,6 +135,8 @@ interface RiderView {
   /** a powered-up rider's aura, and the ring on the snow under them */
   aura: THREE.Sprite;
   ring: THREE.Mesh;
+  /** how far through an Uber's animation the rider is drawn */
+  uberShown: number;
   tag: THREE.Sprite | null;
   key: string;
 }
@@ -292,7 +295,7 @@ export class View {
         tag = nameTag(r.name, r.human ? '#ffe14d' : '#ffffff');
         this.scene.add(tag);
       }
-      this.riders.push({ model, shadow, bubble, aura, ring, tag, key:`${r.riderId}:${r.outfit}:${r.gear}` });
+      this.riders.push({ model, shadow, bubble, aura, ring, uberShown: 0, tag, key: `${r.riderId}:${r.outfit}:${r.gear}` });
     }
     // falling snow (or embers) around the camera
     const n = th.embers ? 500 : Math.round(1400 * th.snowfall);
@@ -410,6 +413,9 @@ export class View {
       const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(S)) : Math.atan(T.gradeAt(S)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
       m.root.rotation.set(pitch, yaw, 0, 'YXZ');
       const uber = r.uber >= 0 ? r.rider.ubers[r.uber] : null;
+      // an Uber is drawn stretched over the air there is (see uberPace)
+      if (uber) rv.uberShown = uberPace(rv.uberShown, r.uberT / uber.time, uberRate(r.stats) / uber.time, airLeft(T, r, S, X, Y), dt);
+      else rv.uberShown = 0;
       m.pose(
         {
           grounded: r.grounded,
@@ -427,7 +433,7 @@ export class View {
           grab: r.grab,
           tweak: r.tweak,
           uber,
-          uberT: r.uberT,
+          uberT: uber ? rv.uberShown * uber.time : 0,
           tumble: r.tumble,
           crashing: r.crash > 0,
           grinding: r.grind >= 0,

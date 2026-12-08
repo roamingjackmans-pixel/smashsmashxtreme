@@ -957,7 +957,8 @@ export class RiderModel {
     M1.compose(gp, Q1.setFromEuler(E1), V2.set(1, 1, 1));
     M2.copy(sp.matrix).invert().multiply(M1);
     M2.decompose(B.position, B.quaternion, V3);
-    return true;
+    // finished: the board (or skis) go back on the feet
+    return t < 1;
   }
 
   private shadowOn = true;
