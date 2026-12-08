@@ -489,7 +489,7 @@ function howTo(): void {
       <b class="x">Wind up, then jump</b><br>Hold jump (A / Space) to crouch: the longer you crouch the higher you go, a tap barely leaves the snow and about half a second is a full jump. Landing takes the crouch away, so wind up again before the next one. While crouched you barely turn: the stick winds you up instead. Pull back for back flips, push forward for front flips, left or right for spins, then let go at the ramp's lip. A wound-up jump rotates fast in that direction (after a flip wind-up the stick only adds a small twist); an unwound jump spins and flips at half speed.<br><br>
       <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
       <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump off a rail just like off the snow: hold jump to crouch while you grind, wind up a spin or flip with the stick, and let go to pop off already turning that way. Ride off the end without jumping and you just drop down to the snow. Keep your balance while you grind: the meter shows which way you are tipping, so steer the other way to stay up (better Stability makes it easier). Tip too far and you slip off, losing that grind and your trick chain.<br><br>
-      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Ubers take time, so save them for big air. Wipe out and you lose XTREME.<br><br>
+      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Hold the Uber's buttons to take it to 100%, and keep holding past that for more points; let go and it ends (let go before 75% and it plays on to 75% first, as a sketchy one). Let go before you land: still in an Uber at touchdown is a wipeout. Spins and flips keep going through it, and with enough air you can fit in another Uber once one ends. Wipe out and you lose XTREME.<br><br>
       <b class="x">Items</b><br>Smash the mystery gems. The further back you are, the wilder your luck: leaders get ❄️ snowballs, 🧊 ice patches, 🫧 bubbles and the 🎁 Decoy Gem (a fake gem dropped behind you); the middle gets 🧲 Snow Magnets, 🌙 Moon Boots, 🐧 Penguin Parades and 🚀 rockets; the back gets ⛄ avalanches, 🦍 yetis and 🌨️ blizzards on the leaders, and the ☄️ Frost Comet that arcs over everyone onto whoever is 1st. Only the very back can roll the 🦶 Yeti Rampage (become a giant yeti and flatten everyone at 150 km/h) or the 🌀 Snow Portal (swap places with a random rider ahead of you).<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y shove · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
       <b class="x">Stick flicks</b><br>In the air, flick the left stick quickly to add a fast quarter turn that way. If a clean landing is within a quarter turn, the flick snaps you onto it, so a slow flip or spin that won't quite make it can be saved with a flick the right way.<br><br>
@@ -1156,6 +1156,7 @@ function finishSingle(): void {
     <div class="hint">${esc(course.name)}${R.kind === 'career' ? ' · World Circuit' : ' · Quick Race'}</div>
     ${R.kind === 'career' ? `<div class="bigmedal" style="color:${medal ? ['', '#e0904a', '#dfe7ee', '#ffcf33'][medal] : '#ff7a9a'}">${medal ? `${medalName[medal]} medal!` : R.event === 'race' ? 'No medal: top 3 next time' : `No medal: ${course.showoff[0].toLocaleString()} for bronze`}</div>` : ''}
     <table>${rows.map((r) => `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(r.name)}</td><td>${R.event === 'race' ? fmtTime(r.finishT) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`).join('')}</table>
+    ${R.event === 'showoff' ? medalScores(course, me.score) : ''}
     ${runStatsHtml(sim, rows.map((r) => r.idx), R.me)}
     ${coins ? `<div class="unlock">🪙 +${coins.toLocaleString()} coins for the Store</div>` : ''}
     ${newBest ? `<div class="unlock">⏱️ New personal best!</div>` : ''}
@@ -1172,6 +1173,12 @@ function finishSingle(): void {
     if (R.kind === 'career') circuit(R.riderId);
     else quickPick(R.riderId);
   });
+}
+
+/** a showoff's medal scores, always shown on its results, with the ones you reached lit */
+function medalScores(course: { showoff: [number, number, number] }, score: number): string {
+  const names = ['🥉 Bronze', '🥈 Silver', '🥇 Gold'];
+  return `<div class="medalscores">${course.showoff.map((need, i) => `<span class="${score >= need ? 'got' : ''}">${names[i]} <b>${need.toLocaleString()}</b></span>`).join('')}</div>`;
 }
 
 function snapshotUnlocks(riderId: string): string[] {
@@ -1202,6 +1209,7 @@ function onlineResults(res: Result[]): void {
       const x = sim.riders[r.idx];
       return `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(x?.name ?? '?')}${x?.bot ? ' 🤖' : ''}</td><td>${R.event === 'race' ? fmtTime(r.time) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`;
     }).join('')}</table>
+    ${R.event === 'showoff' ? medalScores(course, mine?.score ?? 0) : ''}
     ${runStatsHtml(sim, rows.map((r) => r.idx), R.me)}
     ${coins ? `<div class="unlock">🪙 +${coins.toLocaleString()} coins for the Store</div>` : ''}
     ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in the Trick Book</div>` : ''}

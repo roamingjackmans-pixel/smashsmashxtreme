@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { riderById } from '../data/riders';
 import { AVALANCHE_SPRAY, uberRate, type RState, type Sim } from '../game/sim';
-import { airLeft, uberPace } from './uberPace';
+import { uberShow, type UberShow } from './uberPace';
 import { buildWorld, type WorldBits } from './world';
 import { mat, RiderModel, setEnvMap } from './riderModel';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -136,7 +136,7 @@ interface RiderView {
   aura: THREE.Sprite;
   ring: THREE.Mesh;
   /** how far through an Uber's animation the rider is drawn */
-  uberShown: number;
+  uberShown: UberShow | null;
   tag: THREE.Sprite | null;
   key: string;
 }
@@ -295,7 +295,7 @@ export class View {
         tag = nameTag(r.name, r.human ? '#ffe14d' : '#ffffff');
         this.scene.add(tag);
       }
-      this.riders.push({ model, shadow, bubble, aura, ring, uberShown: 0, tag, key: `${r.riderId}:${r.outfit}:${r.gear}` });
+      this.riders.push({ model, shadow, bubble, aura, ring, uberShown: null, tag, key: `${r.riderId}:${r.outfit}:${r.gear}` });
     }
     // falling snow (or embers) around the camera
     const n = th.embers ? 500 : Math.round(1400 * th.snowfall);
@@ -412,10 +412,13 @@ export class View {
       const yaw = T.yawAt(S) - r.head;
       const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(S)) : Math.atan(T.gradeAt(S)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
       m.root.rotation.set(pitch, yaw, 0, 'YXZ');
-      const uber = r.uber >= 0 ? r.rider.ubers[r.uber] : null;
-      // an Uber is drawn stretched over the air there is (see uberPace)
-      if (uber) rv.uberShown = uberPace(rv.uberShown, r.uberT / uber.time, uberRate(r.stats) / uber.time, airLeft(T, r, S, X, Y), dt);
-      else rv.uberShown = 0;
+      // the Uber as it is done: held for as long as it is held, winding down a moment after it is let go
+      const cur = r.uber >= 0 ? r.rider.ubers[r.uber] : null;
+      const last = rv.uberShown ? r.rider.ubers[rv.uberShown.slot] : null;
+      const ut = cur ?? last;
+      rv.uberShown = uberShow(rv.uberShown, r.uber, cur ? r.uberT / cur.time : 0, ut ? uberRate(r.stats) / ut.time : 0, !r.grounded && r.grind < 0 && r.crash <= 0, dt);
+      const shown = rv.uberShown;
+      const uber = shown ? r.rider.ubers[shown.slot] : null;
       m.pose(
         {
           grounded: r.grounded,
@@ -433,7 +436,9 @@ export class View {
           grab: r.grab,
           tweak: r.tweak,
           uber,
-          uberT: uber ? rv.uberShown * uber.time : 0,
+          uberT: uber && shown ? shown.t * uber.time : 0,
+          uberEnv: shown?.env,
+          uberOut: shown?.out,
           tumble: r.tumble,
           crashing: r.crash > 0,
           grinding: r.grind >= 0,

@@ -129,6 +129,13 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
     if (b.uber >= 0 && r.uber < 0 && !r.uberUsed) {
       inp.boost = true;
       inp.grabs = UBER_BITS[b.uber];
+    } else if (r.uber >= 0) {
+      // in it: hold it to the end (the good ones hold on longer with air to spare) and let go in time to land
+      const u = r.rider.ubers[r.uber];
+      const p = r.uberT / u.time;
+      const left = tLand - 0.3 - margin * 0.5;
+      const keep = p < 1 ? left > 0 || p < 0.75 : sk > 0.6 && left > 0.4;
+      if (keep) inp.grabs = UBER_BITS[r.uber];
     } else if (r.uber < 0) {
       // keep the rotation going while the rest of it fits
       if (r.chamber === 2) {
@@ -137,7 +144,8 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
       } else if (sr > 0 && tLand > Math.PI / sr + margin + 0.1) inp.steer = b.spinDir;
       if (r.airT > 0.15 && tLand > 0.35 + margin && (showoff || sk > 0.3)) {
         inp.grabs = b.grab;
-        if (r.grabTime > b.tweakAt && tLand > 0.45 + margin) inp.boost = true;
+        // (X with a grab calls an Uber while XTREME is lit, so then they don't tweak)
+        if (r.grabTime > b.tweakAt && tLand > 0.45 + margin && !r.xtreme) inp.boost = true;
       }
     }
   }

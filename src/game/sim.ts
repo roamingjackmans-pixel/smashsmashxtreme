@@ -101,7 +101,10 @@ export interface RState {
   looks?: Looks;
   uber: number;
   uberT: number;
+  /** an Uber was started this jump (bots do one a jump; people can go again once one ends) */
   uberUsed: boolean;
+  /** the Ubers finished this jump (let go of), and how far each got (0.75 and up; past 1 if held on) */
+  uberRuns: { slot: number; p: number }[];
   crash: number;
   grind: number;
   grindT: number;
@@ -350,6 +353,7 @@ export class Sim {
         uber: -1,
         uberT: 0,
         uberUsed: false,
+        uberRuns: [],
         crash: 0,
         grind: -1,
         grindT: 0,
@@ -460,6 +464,7 @@ export class Sim {
     r.spin = r.flip = 0;
     r.grab = 0;
     r.uber = -1;
+    r.uberRuns = [];
   }
 
   private ride(r: RState, inp: Input, dt: number): void {
@@ -710,6 +715,14 @@ export class Sim {
     void w;
   }
 
+  /** let go of an Uber (75% or more done): it counts when you land, and you can start another */
+  private endUber(r: RState): void {
+    if (r.uber < 0) return;
+    r.uberRuns.push({ slot: r.uber, p: r.uberT / r.rider.ubers[r.uber].time });
+    r.uber = -1;
+    r.uberT = 0;
+  }
+
   /** a chambered jump (off the snow or a rail): wound up with the stick while crouched, it leaves already turning */
   private chamberJump(r: RState, charged: number): void {
     if (charged > 0.25 && Math.max(Math.abs(r.chFlip), Math.abs(r.chSpin)) > 0.5) {
@@ -739,6 +752,7 @@ export class Sim {
     r.uber = -1;
     r.uberT = 0;
     r.uberUsed = false;
+    r.uberRuns = [];
     r.tweak = false;
     r.tweakTime = 0;
     r.chamber = 0;
@@ -779,7 +793,7 @@ export class Sim {
     // XTREME lit: X and a grab together call an Uber, whichever was pressed first (after it, X + a grab is a tweak again)
     const boostStarted = inp.boost && !r.boostIn;
     r.boostIn = inp.boost;
-    if (r.xtreme && r.uber < 0 && !r.uberUsed && r.uberWait < 0 && inp.boost && (inp.grabs & 15) && (grabStarted || boostStarted)) {
+    if (r.xtreme && r.uber < 0 && r.uberWait < 0 && inp.boost && (inp.grabs & 15) && (grabStarted || boostStarted)) {
       r.uberWait = 0.1;
       r.uberBits = 0;
     }
@@ -800,7 +814,14 @@ export class Sim {
         }
       }
     }
-    if (r.uber >= 0) r.uberT += dt * uberRate(st);
+    if (r.uber >= 0) {
+      // hold its buttons to take it all the way (and past 100% for more points); let go and it ends, at once from 75%
+      // on, else it plays on to 75% first. Still going when you touch down is a wipeout, so let go in time.
+      r.uberT += dt * uberRate(st);
+      const bits = UBER_BITS[r.uber];
+      const held = (inp.grabs & bits) === bits;
+      if (!held && r.uberT >= r.rider.ubers[r.uber].time * 0.75) this.endUber(r);
+    }
     // spins and flips work the same with or without an Uber going: hold to keep turning, let go and it finishes to the
     // next clean landing (an Uber never stops a spin or flip you are in)
     {
@@ -934,8 +955,8 @@ export class Sim {
           // coming down on a rail catches you: a spin or flip still turning is squared up onto it (SSX-style
           // forgiving). Only an unfinished Uber, or arriving upside down, falls past it.
           const flipErr = Math.abs(r.flip + r.flickFlip - Math.round((r.flip + r.flickFlip) / (2 * Math.PI)) * 2 * Math.PI);
-          const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time * 0.75;
-          if (uberUnfinished || flipErr > 1.25) continue;
+          // still in an Uber (not let go of): you fall past it
+          if (r.uber >= 0 || flipErr > 1.25) continue;
           r.spin = Math.round((r.spin + r.flickSpin) / Math.PI) * Math.PI;
           r.flip = Math.round((r.flip + r.flickFlip) / (2 * Math.PI)) * 2 * Math.PI;
           r.spinV = r.flipV = 0;
@@ -1071,11 +1092,10 @@ export class Sim {
     r.flickSpin = r.flickFlip = 0;
     const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
     const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
-    // an Uber three-quarters done or more still lands (sketchy, for part of its points); earlier than that is a wipeout
-    const uberProgress = r.uber >= 0 ? r.uberT / r.rider.ubers[r.uber].time : 1;
-    const uberUnfinished = uberProgress < 0.75;
+    // still in an Uber at touchdown (held on too long, or let go before 75% and it had not got there): a wipeout
+    const inUber = r.uber >= 0;
     const grabbing = !onRail && r.grab !== 0 && STAT(st, 'stability') < 7;
-    const bad = spinErr > tol || flipErr > tol * 1.1 || uberUnfinished || grabbing;
+    const bad = spinErr > tol || flipErr > tol * 1.1 || inUber || grabbing;
     r.y = gy;
     r.grounded = !onRail;
     // landing takes the crouch away: to jump again you wind up again from nothing
@@ -1095,12 +1115,14 @@ export class Sim {
     let pts = 0;
     const spinDeg = Math.round(Math.abs(r.spin) / Math.PI) * 180;
     const flips = Math.round(Math.abs(r.flip) / (2 * Math.PI));
-    if (r.uber >= 0) {
-      const u = r.rider.ubers[r.uber];
-      const done = Math.min(1, uberProgress);
-      pts += Math.round(u.points * done);
-      parts.push(done < 1 ? `Sketchy ${u.name}` : u.name);
-      book.push(`u${r.uber}`);
+    // every Uber of this jump: under 100% is sketchy (part of its points); held past 100% pays more
+    const ubers = r.uberRuns.length > 0;
+    for (const run of r.uberRuns) {
+      const u = r.rider.ubers[run.slot];
+      const mult = run.p < 1 ? run.p : 1 + (run.p - 1) * 0.8;
+      pts += Math.round(u.points * mult);
+      parts.push(run.p < 0.995 ? `Sketchy ${u.name}` : run.p >= 1.15 ? `${u.name} ${Math.round(run.p * 100)}%` : u.name);
+      book.push(`u${run.slot}`);
     }
     if (flips > 0) {
       const dir = r.flip > 0 ? 'Front' : 'Back';
@@ -1132,12 +1154,13 @@ export class Sim {
     r.fromRail = false;
     if (pts > 0 && r.airT > 0.25) {
       pts = Math.round(pts * (1 + r.stats.tricks * 0.03));
-      this.bank(r, parts.join(' + '), pts, book, r.uber >= 0);
+      this.bank(r, parts.join(' + '), pts, book, ubers);
     }
     r.spin = r.flip = 0;
     r.spinV = r.flipV = 0;
     r.grab = 0;
     r.uber = -1;
+    r.uberRuns = [];
     r.tweak = false;
     r.twist = 0;
     r.chamber = 0;
@@ -1196,6 +1219,7 @@ export class Sim {
     r.spinV = r.flipV = 0;
     r.grab = 0;
     r.uber = -1;
+    r.uberRuns = [];
     r.chain = 0;
     r.v *= 0.45;
     if (r.xtreme) {
@@ -1354,6 +1378,7 @@ export class Sim {
     r.spinV = r.flipV = 0;
     r.grab = 0;
     r.uber = -1;
+    r.uberRuns = [];
     r.v += (41.7 - r.v) * Math.min(1, dt * 2.5);
     const ls = T.lanes(r.s + 25);
     let lane = ls[0];

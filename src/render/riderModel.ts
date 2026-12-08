@@ -239,6 +239,9 @@ export interface PoseIn {
   tweak?: boolean;
   uber: Uber | null;
   uberT: number;
+  /** how far into an Uber's pose (0..1; omitted: from uberT, played once) and, while winding down, how far left */
+  uberEnv?: number;
+  uberOut?: number;
   tumble: number;
   crashing: boolean;
   grinding: boolean;
@@ -312,6 +315,7 @@ const E1 = new THREE.Euler();
 const ZAX = new THREE.Vector3(0, 0, 1);
 const XAX = new THREE.Vector3(1, 0, 0);
 const smooth = (x: number) => x * x * (3 - 2 * x);
+const TAU = Math.PI * 2;
 
 export class RiderModel {
   root = new THREE.Group();
@@ -768,7 +772,7 @@ export class RiderModel {
 
     if (this.movers.length) this.animateMovers(t, speed);
     let gearOff = false;
-    if (p.uber) gearOff = this.uberPose(p.uber, Math.min(1, p.uberT / p.uber.time), t);
+    if (p.uber) gearOff = this.uberPose(p.uber, p.uberT / p.uber.time, t, p.uberEnv, p.uberOut ?? 1);
     if (p.crashing) {
       const tt = p.tumble;
       const k = Math.max(0, 1 - tt * 0.9);
@@ -778,14 +782,8 @@ export class RiderModel {
       this.armR.rotation.set(-2.6, 0, 1);
       this.thighL.rotation.x = 0.4;
       this.thighR.rotation.x = -0.6;
-      this.boardG.position.set(Math.sin(tt * 3) * 0.6 * k, -0.9 + Math.sin(tt * 5) * 0.3 * k, 0);
-      this.boardG.rotation.set(tt * 6 * k, tt * 4 * k, 0);
-      if (ski) {
-        this.skiL.position.set(-0.15, 0, 0.1);
-        this.skiR.position.set(0.15, 0, 0.1);
-        this.skiL.rotation.set(0, 0, 0);
-        this.skiR.rotation.set(0, 0, 0);
-      }
+      // the board (or skis) stays on the feet through a wipeout: the rider tumbles with it
+      this.gearToFeet(C, c);
       return;
     }
     if (!gearOff) this.gearToFeet(C, c);
@@ -834,9 +832,16 @@ export class RiderModel {
     B.position.addVectors(V1, V2).multiplyScalar(0.5);
   }
 
-  /** the Ubers: the board or skis come off. Returns true (gear placed here, not under the feet). */
-  private uberPose(u: Uber, t: number, now: number): boolean {
-    const s = smooth(Math.min(1, Math.sin(t * Math.PI) * 1.6));
+  /**
+   * The Ubers: the board or skis come off. `t` is how far into it (1 = its full length; past 1 while held on), `env`
+   * how far into the pose (0 off .. 1 fully in), `out` < 1 while it winds down after being let go (whole-body turns
+   * unwind back to upright). Without `env` it plays once over t 0..1 (the Trick Book). Returns true while the gear
+   * is placed here rather than under the feet.
+   */
+  private uberPose(u: Uber, t: number, now: number, env?: number, out = 1): boolean {
+    const s = smooth(env ?? Math.min(1, Math.sin(Math.min(1, t) * Math.PI) * 1.6));
+    // a whole-body turn: as it is, or (winding down) back round to upright the short way
+    const turn = (a: number) => (out < 1 ? (((a % TAU) + TAU + Math.PI) % TAU - Math.PI) * out : a);
     const sp = this.spinner;
     const B = this.boardG;
     const ski = this.ski;
@@ -928,7 +933,7 @@ export class RiderModel {
         break;
       case 'cannonball':
         // balled up and tumbling, the board orbiting the other way
-        sp.rotation.x += t * Math.PI * 4;
+        sp.rotation.x += turn(t * Math.PI * 4);
         legs(-2.2 * s, -2.2 * s);
         this.shinL.rotation.x = this.shinR.rotation.x = 2.5 * s;
         this.armL.rotation.set(-0.9 * s, 0, 0.5);
@@ -938,7 +943,7 @@ export class RiderModel {
         break;
       case 'tornado':
         // spinning like a top, the board flung out at arm's length
-        sp.rotation.y += t * Math.PI * 6;
+        sp.rotation.y += turn(t * Math.PI * 6);
         sp.rotation.z = s * 0.7;
         this.armL.rotation.set(0, 0, -1.6 * s);
         this.armR.rotation.set(-0.2, 0, 1.6 * s);
@@ -947,7 +952,7 @@ export class RiderModel {
         break;
       case 'surfer':
         // the board is kicked out ahead; the rider layout-flips over it and lands back on
-        sp.rotation.x += t * Math.PI * 2;
+        sp.rotation.x += turn(t * Math.PI * 2);
         this.armL.rotation.set(0, 0, -1.5 * s);
         this.armR.rotation.set(0, 0, 1.5 * s);
         legs(0.1, 0.1);
@@ -961,8 +966,8 @@ export class RiderModel {
     M1.compose(gp, Q1.setFromEuler(E1), V2.set(1, 1, 1));
     M2.copy(sp.matrix).invert().multiply(M1);
     M2.decompose(B.position, B.quaternion, V3);
-    // finished: the board (or skis) go back on the feet
-    return t < 1;
+    // finished (or wound down): the board (or skis) go back on the feet
+    return env !== undefined ? s > 0.01 : t < 1;
   }
 
   private shadowOn = true;
