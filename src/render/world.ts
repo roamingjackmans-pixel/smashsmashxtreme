@@ -284,44 +284,86 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   }
 
   // ---------------------------------------------------------------- boost pads (one mesh)
+  // Each pad is a small grid laid right onto the snow (so it lies flat however the slope banks), with bright chevrons
+  // streaming down it toward the way you ride, pulsing.
   const padCv = document.createElement('canvas');
   padCv.width = 64;
   padCv.height = 128;
   {
     const g = padCv.getContext('2d')!;
-    g.fillStyle = '#111';
+    g.fillStyle = '#0b0f14';
     g.fillRect(0, 0, 64, 128);
-    g.fillStyle = '#' + new THREE.Color(theme.accent2).getHexString();
-    for (let k = 0; k < 2; k++) {
+    // side rails
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(0, 0, 4, 128);
+    g.fillRect(60, 0, 4, 128);
+    const acc = '#' + new THREE.Color(theme.accent2).getHexString();
+    for (let k = 0; k < 3; k++) {
+      const y0 = k * 42.67;
+      // each chevron fades from the accent at its tail to white at its tip (the tip points down the hill)
+      const gr = g.createLinearGradient(0, y0 + 34, 0, y0 + 2);
+      gr.addColorStop(0, acc);
+      gr.addColorStop(1, '#ffffff');
+      g.fillStyle = gr;
       g.beginPath();
-      g.moveTo(4, 60 + k * 64);
-      g.lineTo(32, 20 + k * 64);
-      g.lineTo(60, 60 + k * 64);
-      g.lineTo(60, 40 + k * 64);
-      g.lineTo(32, 0 + k * 64);
-      g.lineTo(4, 40 + k * 64);
+      g.moveTo(6, y0 + 36);
+      g.lineTo(32, y0 + 12);
+      g.lineTo(58, y0 + 36);
+      g.lineTo(58, y0 + 24);
+      g.lineTo(32, y0 + 0);
+      g.lineTo(6, y0 + 24);
+      g.closePath();
       g.fill();
     }
   }
   const padTex = new THREE.CanvasTexture(padCv);
   padTex.wrapT = THREE.RepeatWrapping;
-  padTex.repeat.set(1, 2);
+  padTex.repeat.set(1, 1.6);
   padTex.colorSpace = THREE.SRGBColorSpace;
+  const padMat = new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.97 });
   {
     const pads: THREE.BufferGeometry[] = [];
-    const o = new THREE.Object3D();
-    o.rotation.order = 'YXZ';
+    const NS = 8;
+    const NX = 4;
+    const LEN = 5.5;
+    const W = 3.6;
     for (const p of T.pads) {
-      T.world(p.s, p.x, T.groundY(p.s, p.x) + 0.06, tmp);
-      o.position.set(tmp.x, tmp.y, tmp.z);
-      o.rotation.y = T.yawAt(p.s) + Math.PI;
-      o.rotation.x = -Math.PI / 2 + Math.atan(T.gradeAt(p.s));
-      o.updateMatrix();
-      pads.push(new THREE.PlaneGeometry(3.6, 5).applyMatrix4(o.matrix));
+      const pos: number[] = [];
+      const uv: number[] = [];
+      const idx: number[] = [];
+      for (let i = 0; i <= NS; i++) {
+        // up the hill first: v runs from 0 there to 1 at its downhill end
+        const s = p.s - LEN / 2 + (i / NS) * LEN;
+        for (let j = 0; j <= NX; j++) {
+          const x = p.x - W / 2 + (j / NX) * W;
+          T.world(s, x, T.groundY(s, x) + 0.05, tmp);
+          pos.push(tmp.x, tmp.y, tmp.z);
+          uv.push(1 - j / NX, i / NS);
+        }
+      }
+      for (let i = 0; i < NS; i++)
+        for (let j = 0; j < NX; j++) {
+          const a0 = i * (NX + 1) + j;
+          const b0 = a0 + NX + 1;
+          idx.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1);
+        }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      pads.push(geo);
     }
-    if (pads.length) group.add(new THREE.Mesh(mergeGeometries(pads), new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.95 })));
+    if (pads.length) {
+      const m = new THREE.Mesh(mergeGeometries(pads), padMat);
+      m.material.side = THREE.DoubleSide;
+      group.add(m);
+    }
   }
-  animated.push((t) => (padTex.offset.y = -t * 2));
+  // the chevrons race down the pad, and the whole pad pulses
+  animated.push((t) => {
+    padTex.offset.y = -t * 3.2;
+    padMat.color.setScalar(0.8 + 0.2 * (0.5 + 0.5 * Math.sin(t * 9)));
+  });
 
   // ---------------------------------------------------------------- mystery gems (item boxes), instanced
   const boxes: WorldBits['boxes'] = [];

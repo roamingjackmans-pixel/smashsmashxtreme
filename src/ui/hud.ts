@@ -36,8 +36,7 @@ export class Hud {
       <div class="place"></div><div class="clock"></div><div class="score"></div><div class="speed"></div>
       <div class="prog"></div><div class="live"></div><div class="bal"><i></i></div><div class="tricks"></div>
       <div class="boost"><div class="letters">${[...XTREME].map((c) => `<span>${c}</span>`).join('')}</div><div class="meter"><i></i></div></div>
-      <div class="item"></div>
-      <div class="keys">Steer/spin A D · Tuck/flip W S · Jump Space (hold) · Grabs J K L I · Boost Shift · Item E · Shove F · Uber: XTREME + Shift + grab · Esc pause</div>`;
+      <div class="item"></div>`;
     root.appendChild(this.el);
     const q = <T extends HTMLElement>(s: string) => this.el.querySelector(s) as T;
     this.place = q('.place');
@@ -71,7 +70,6 @@ export class Hud {
     this.item.style.display = sim.items ? '' : 'none';
     this.tricks.innerHTML = '';
     this.last = { place: 0, letters: -1, item: '', x: false, clock: '', score: -1, speed: -1, anime: this.last.anime };
-    (this.el.querySelector('.keys') as HTMLElement).style.display = touch ? 'none' : '';
   }
 
   update(sim: Sim, me: number): void {
@@ -207,13 +205,6 @@ export class Hud {
       this.flashEl.style.transition = 'opacity 0.5s';
       this.flashEl.style.opacity = '0';
     });
-  }
-  /** the controls line at the bottom: keyboard or gamepad */
-  hints(pad: boolean): void {
-    const k = this.el.querySelector('.keys') as HTMLElement;
-    k.textContent = pad
-      ? 'Stick: carve / spin / flip (flick it for a quick quarter turn) · A: crouch + jump (wind up with the stick) · Grabs LB RB LT RT (+X tweak) · Boost X · Item B · Shove Y · Uber: XTREME, hold X + L1/R1/L2/R2/L1+L2/R1+R2 · Start pause'
-      : 'A D / W S: carve, spin, flip · Space: crouch + jump (wind up with A D W S) · Grabs J K L I (+Shift tweak) · Boost Shift · Item E · Shove F · Uber: XTREME, hold Shift + grab · Esc pause';
   }
   show(on: boolean): void {
     this.el.style.display = on ? '' : 'none';

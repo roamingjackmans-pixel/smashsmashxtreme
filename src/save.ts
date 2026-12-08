@@ -21,6 +21,8 @@ export interface Profile {
   looks: Record<string, Omit<Looks, 'powers'>>;
   powers: Partial<Record<PowerSlot, string>>;
   rider: string;
+  /** names you gave your riders (riderId -> name); a rider without one goes by their own */
+  names?: Record<string, string>;
   settings: { music: number; sfx: number; voice: boolean };
   updated: number;
   races: number;
@@ -78,7 +80,23 @@ export function mergeProfiles(a: Profile, b: Profile): Profile {
   out.owned = [...new Set([...(a.owned ?? []), ...(b.owned ?? [])])];
   out.looks = { ...(b.looks ?? {}), ...(a.looks ?? {}) };
   out.powers = { ...(b.powers ?? {}), ...(a.powers ?? {}) };
+  out.names = { ...(b.names ?? {}), ...(a.names ?? {}) };
   return out;
+}
+
+/** the longest a rider's name can be */
+export const NAME_MAX = 20;
+/** what a rider is called: the name you gave them, else their own */
+export function riderName(id: string): string {
+  return profile.names?.[id]?.trim() || riderById(id).name;
+}
+/** rename a rider (an empty name goes back to their own) */
+export function renameRider(id: string, name: string): void {
+  const n = name.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
+  profile.names ??= {};
+  if (!n || n === riderById(id).name) delete profile.names[id];
+  else profile.names[id] = n;
+  save();
 }
 
 export function totalGolds(): number {

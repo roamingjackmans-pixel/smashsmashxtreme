@@ -245,6 +245,9 @@ export interface PoseIn {
   tumble: number;
   crashing: boolean;
   grinding: boolean;
+  /** a shove being thrown: how far through the punch (0..1, 0 none) and which side of the course (-1 left, +1 right) */
+  shove?: number;
+  shoveDir?: number;
   boosting: boolean;
   t: number;
 }
@@ -311,6 +314,7 @@ const Q1 = new THREE.Quaternion();
 const Q2 = new THREE.Quaternion();
 const M1 = new THREE.Matrix4();
 const M2 = new THREE.Matrix4();
+const M3 = new THREE.Matrix4();
 const E1 = new THREE.Euler();
 const ZAX = new THREE.Vector3(0, 0, 1);
 const XAX = new THREE.Vector3(1, 0, 0);
@@ -669,6 +673,42 @@ export class RiderModel {
         T.aLx += chS * 0.5 * w;
         T.aRx -= chS * 0.5 * w;
       }
+      // a shove: out fast, back slower. On skis the arm on that side punches straight out; a snowboarder (facing the
+      // course's left) shoves with both hands out in front, or swings the front hand back to hit behind their back
+      if (p.shove && p.shove > 0) {
+        const k = p.shove < 0.3 ? smooth(p.shove / 0.3) : smooth(Math.max(0, 1 - (p.shove - 0.3) / 0.7));
+        const d = p.shoveDir ?? 1;
+        const mix = (cur: number, to: number) => cur + (to - cur) * k;
+        if (ski) {
+          // (seen from behind, the model's L arm is on the course's right)
+          if (d > 0) {
+            T.aLx = mix(T.aLx, -0.2);
+            T.aLz = mix(T.aLz, -1.55);
+            T.fL = mix(T.fL, 0);
+          } else {
+            T.aRx = mix(T.aRx, -0.2);
+            T.aRz = mix(T.aRz, 1.55);
+            T.fR = mix(T.fR, 0);
+          }
+          T.toZ += d * 0.22 * k;
+          T.toY += -d * 0.35 * k;
+        } else if (d < 0) {
+          T.aLx = mix(T.aLx, -1.55);
+          T.aRx = mix(T.aRx, -1.55);
+          T.aLz = mix(T.aLz, -0.1);
+          T.aRz = mix(T.aRz, 0.1);
+          T.fL = mix(T.fL, 0);
+          T.fR = mix(T.fR, 0);
+          T.toX += 0.3 * k;
+          T.toY += 0.35 * k;
+        } else {
+          T.aLx = mix(T.aLx, 1.9);
+          T.aLz = mix(T.aLz, -0.35);
+          T.fL = mix(T.fL, 0);
+          T.toY += -0.6 * k;
+          T.hY += 0.5 * k;
+        }
+      }
       if (p.grinding) {
         // arms out for balance, unless winding up a jump off the rail (then the wind-up pose above shows)
         if (p.crouch <= 0.02) {
@@ -736,7 +776,7 @@ export class RiderModel {
     const want = gp && p.tweak && !p.uber ? 1 : 0;
     this.tweakV += ((want - this.tweakK) * 420 - this.tweakV * 26) * Math.min(dt, 0.05);
     this.tweakK = Math.max(0, Math.min(1.25, this.tweakK + this.tweakV * Math.min(dt, 0.05)));
-    const fast = Math.min(1, dt * (gp ? (p.tweak ? 24 : 16) : 11));
+    const fast = Math.min(1, dt * (gp ? (p.tweak ? 24 : 16) : p.shove ? 30 : 11));
     for (const k of JOINTS) C[k] = this.first ? T[k] : C[k] + (T[k] - C[k]) * fast;
     this.first = false;
     this.grindK += ((p.grinding ? 1 : 0) - this.grindK) * Math.min(1, dt * 10);
@@ -840,6 +880,10 @@ export class RiderModel {
    */
   private uberPose(u: Uber, t: number, now: number, env?: number, out = 1): boolean {
     const s = smooth(env ?? Math.min(1, Math.sin(Math.min(1, t) * Math.PI) * 1.6));
+    // the body as the trick's own spins and flips have turned it (before the Uber adds its moves): the gear is posed
+    // relative to that, so it goes round with the rider through a flip or spin
+    this.spinner.updateMatrix();
+    M3.copy(this.spinner.matrix);
     // a whole-body turn: as it is, or (winding down) back round to upright the short way
     const turn = (a: number) => (out < 1 ? (((a % TAU) + TAU + Math.PI) % TAU - Math.PI) * out : a);
     const sp = this.spinner;
@@ -961,10 +1005,10 @@ export class RiderModel {
         E1.set(0, 0, 0);
         break;
     }
-    // gear transform in rider space -> spinner space
+    // gear transform in the spinning/flipping rider's space -> the spinner as the Uber has moved it
     sp.updateMatrix();
     M1.compose(gp, Q1.setFromEuler(E1), V2.set(1, 1, 1));
-    M2.copy(sp.matrix).invert().multiply(M1);
+    M2.copy(sp.matrix).invert().multiply(M3).multiply(M1);
     M2.decompose(B.position, B.quaternion, V3);
     // finished (or wound down): the board (or skis) go back on the feet
     return env !== undefined ? s > 0.01 : t < 1;

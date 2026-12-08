@@ -31,17 +31,24 @@ const COLS: Col[] = [
   { head: 'Items', tip: 'items used', val: (r) => r.tally.items, show: (r) => String(r.tally.items) },
 ];
 
-/** the table, riders in the order given (results order), yours marked */
+/** the tricks columns; the rest go in a second table, so each is narrow enough to fit without scrolling sideways */
+const TRICK_COLS = ['Biggest trick', 'Tricks', 'Ubers', 'Biggest air', 'Longest grind', 'Top speed'];
+
+/** the two tables (tricks and records, then the rough stuff), riders in the order given (results order), yours marked */
 export function runStatsHtml(sim: Sim, order: number[], me: number): string {
   const rs = order.map((i) => sim.riders[i]).filter(Boolean);
-  const best = COLS.map((c) => {
-    const vs = rs.map((r) => c.val(r, sim));
-    const b = c.low ? Math.min(...vs) : Math.max(...vs);
-    // nothing to light when everyone is level (all zero, say)
-    return vs.every((v) => v === b) ? null : b;
-  });
-  return `<div class="runstats"><h4>Run stats</h4><div class="scroll"><table>
-    <tr><th></th>${COLS.map((c) => `<th title="${c.tip}">${c.head}</th>`).join('')}</tr>
-    ${rs.map((r) => `<tr class="${r.idx === me ? 'me' : ''}"><td class="who">${esc(r.name)}${r.bot ? ' 🤖' : ''}</td>${COLS.map((c, k) => `<td class="${best[k] !== null && c.val(r, sim) === best[k] ? 'top' : ''}">${c.show(r, sim)}</td>`).join('')}</tr>`).join('')}
-  </table></div></div>`;
+  const table = (title: string, cols: Col[]) => {
+    const best = cols.map((c) => {
+      const vs = rs.map((r) => c.val(r, sim));
+      const b = c.low ? Math.min(...vs) : Math.max(...vs);
+      // nothing to light when everyone is level (all zero, say)
+      return vs.every((v) => v === b) ? null : b;
+    });
+    const head = `<tr><th></th>${cols.map((c) => `<th title="${c.tip}">${c.head}</th>`).join('')}</tr>`;
+    const rows = rs.map((r) => `<tr class="${r.idx === me ? 'me' : ''}"><td class="who">${esc(r.name)}${r.bot ? ' 🤖' : ''}</td>${cols.map((c, k) => `<td class="${best[k] !== null && c.val(r, sim) === best[k] ? 'top' : ''}">${c.show(r, sim)}</td>`).join('')}</tr>`);
+    return `<h4>${title}</h4><table>${head}${rows.join('')}</table>`;
+  };
+  const tricks = COLS.filter((c) => TRICK_COLS.includes(c.head));
+  const rough = COLS.filter((c) => !TRICK_COLS.includes(c.head));
+  return `<div class="runstats">${table('Run stats', tricks)}${table('Rough stuff', rough)}</div>`;
 }

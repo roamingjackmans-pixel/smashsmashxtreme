@@ -80,7 +80,13 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
     if (!showoff && r.boost > 0.25 + (1 - sk) * 0.3 && Math.abs(r.head) < 0.3) inp.boost = true;
     if (r.xtreme && !showoff) inp.boost = true;
     // shove a neighbour now and then
-    if (!showoff && sk > 0.4 && sim.clock > 12) for (const o of sim.riders) if (o !== r && Math.abs(o.s - r.s) < 2.5 && Math.abs(o.x - r.x) < 2.2 && sim.rnd() < 0.0025) inp.shove = true;
+    // (a shove goes the way the stick points: toward them)
+    if (!showoff && sk > 0.4 && sim.clock > 12)
+      for (const o of sim.riders)
+        if (o !== r && !o.finished && o.crash <= 0 && Math.abs(o.s - r.s) < 2.5 && Math.abs(o.x - r.x) < 2.8 && sim.rnd() < 0.0025) {
+          inp.shove = true;
+          inp.steer = Math.sign(o.x - r.x) || 1;
+        }
     // on a rail they balance: steer against the tip, a little late and loose the less skilled they are
     if (r.grind >= 0) {
       const late = (1 - sk) * 0.5;

@@ -168,7 +168,25 @@
       #hud .speedlines.anime { background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(40,10,60,0) 0deg, rgba(40,10,60,0) 3deg, rgba(40,10,60,0.32) 3.4deg, rgba(255,255,255,0) 4deg, rgba(255,255,255,0) 7deg, rgba(255,255,255,0.4) 7.3deg, rgba(255,255,255,0) 7.8deg); -webkit-mask: radial-gradient(circle, transparent 30%, #000 70%); mask: radial-gradient(circle, transparent 30%, #000 70%); animation: spinlines 0.18s linear infinite; }
       #hud .speedlines { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s; background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.0) 0deg, rgba(255,255,255,0.0) 5deg, rgba(255,255,255,0.18) 5.5deg, rgba(255,255,255,0.0) 6deg); -webkit-mask: radial-gradient(circle, transparent 38%, #000 75%); mask: radial-gradient(circle, transparent 38%, #000 75%); animation: spinlines 0.25s linear infinite; }
       @keyframes spinlines { to { transform: rotate(6deg); } }
-      #hud .keys { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-family: system-ui, sans-serif; font-style: normal; text-transform: none; font-size: 12px; opacity: 0.7; white-space: nowrap; }
+      .rename { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: min(760px, 96vw); margin: 0 auto 10px; padding: 10px 14px; }
+      .rename input { flex: 1 1 180px; min-width: 140px; padding: 8px 10px; border-radius: 8px; border: 2px solid rgba(46,230,255,0.5); background: rgba(0,0,0,0.35); color: #fff; font: 800 16px system-ui, sans-serif; user-select: text; -webkit-user-select: text; }
+      .minigrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .minigrid .btn { width: 100%; min-height: 52px; margin: 0; justify-content: center; }
+      .tutorial { position: absolute; left: 50%; top: 9%; transform: translateX(-50%); width: min(560px, 92vw); padding: 12px 18px; border-radius: 14px; background: rgba(10, 16, 48, 0.82); border: 2px solid rgba(46, 230, 255, 0.6); box-shadow: 0 6px 24px rgba(0,0,0,0.35); text-align: center; font-family: system-ui, sans-serif; font-style: normal; text-transform: none; transition: border-color 0.2s; }
+      .tutorial.done { border-color: var(--yellow); }
+      .tutorial .n { font-size: 12px; opacity: 0.7; letter-spacing: 1px; text-transform: uppercase; }
+      .tutorial .h { font-family: var(--font); font-style: italic; font-size: 26px; color: var(--cyan); text-transform: uppercase; margin: 2px 0 6px; }
+      .tutorial .h .ok { color: var(--yellow); font-size: 20px; }
+      .tutorial .d { font-size: 16px; line-height: 1.35; }
+      .tutorial .d b { color: var(--yellow); }
+      .tutorial .hint { font-size: 11px; opacity: 0.6; margin-top: 6px; }
+      .pausewrap { display: flex; gap: 14px; align-items: flex-start; justify-content: center; flex-wrap: wrap; max-height: 92vh; overflow: auto; }
+      .controls { width: min(560px, 94vw); text-align: left; }
+      .controls .ctl { margin-top: 8px; }
+      .controls h4 { margin: 6px 0; color: var(--cyan); font-size: 14px; text-transform: uppercase; letter-spacing: 1px; }
+      .controls .ctl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 13px; }
+      .controls .ctl span { opacity: 0.8; }
+      .controls .ctl b { color: var(--yellow); text-align: right; }
       .results { width: min(680px, 94vw); }
       .results table { width: 100%; border-collapse: collapse; font-weight: 800; }
       .results td { padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.1); }
@@ -178,7 +196,8 @@
       .runstats { margin-top: 12px; text-align: left; }
       .runstats h4 { margin: 0 0 6px; font-size: 15px; color: var(--cyan); text-transform: uppercase; letter-spacing: 1px; }
       .runstats .scroll { overflow-x: auto; }
-      .runstats table { width: 100%; border-collapse: collapse; font-size: 13px; font-weight: 700; white-space: nowrap; }
+      .runstats table { width: 100%; border-collapse: collapse; font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+      .runstats td.who { white-space: nowrap; }
       .runstats th { font-size: 11px; text-transform: uppercase; opacity: 0.75; padding: 4px 6px; text-align: left; font-weight: 800; }
       .runstats td { padding: 5px 6px; border-bottom: 1px solid rgba(255,255,255,0.08); }
       .runstats td.who { font-weight: 900; }

@@ -130,6 +130,11 @@ export interface RState {
   rocket: number;
   blizz: number;
   shoveCd: number;
+  /** a shove being thrown (seconds of the punch left, for the pose) and which side: -1 left, +1 right */
+  shoveT: number;
+  shoveDir: number;
+  /** shove pressed, waiting for a left or right to say which way */
+  shovePending: boolean;
   stumble: number;
   padCd: number;
   /** item effects running: a giant yeti, low gravity, pulled toward the rider ahead (seconds left) */
@@ -241,6 +246,8 @@ export interface Entrant {
 }
 
 const G_AIR = 15;
+/** how long a shove's punch takes (seconds) */
+export const SHOVE_TIME = 0.4;
 /** how far (metres) past its sides an avalanche's spray knocks riders down (the view draws the spray this wide) */
 export const AVALANCHE_SPRAY = 2.5;
 
@@ -376,6 +383,9 @@ export class Sim {
         rocket: 0,
         blizz: 0,
         shoveCd: 0,
+        shoveT: 0,
+        shoveDir: 0,
+        shovePending: false,
         stumble: 0,
         padCd: 0,
         rampage: 0,
@@ -481,7 +491,7 @@ export class Sim {
       }
     }
     const w = T.wAt(r.s);
-    for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd', 'rampage', 'moon', 'magnet', 'noRail'] as const) r[k] = Math.max(0, r[k] - dt);
+    for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd', 'rampage', 'moon', 'magnet', 'noRail', 'shoveT'] as const) r[k] = Math.max(0, r[k] - dt);
     // XTREME only lasts while you keep tricking. The clock runs everywhere but on a rail, and it only goes out on the
     // snow, so a trick still in the air at zero lands in time to fill it back up
     if (r.xtreme) {
@@ -532,11 +542,22 @@ export class Sim {
     const cap = vmax + (r.boosting ? 5 + STAT(st, 'boost') * 0.4 : 0) + (r.rocket > 0 ? 12 : 0);
 
     // shove (a punch at whoever is beside you)
-    if (inp.shove && !r.shoveWas && r.shoveCd <= 0 && r.grounded && !this.proxying) {
+    // shove: press it with a left or right (either first) to punch whoever is beside you on that side; they go down.
+    // Only on the snow, and not while crouched.
+    if (inp.shove && !r.shoveWas) r.shovePending = true;
+    if (!inp.shove) r.shovePending = false;
+    const shoveSide = inp.steer > 0.3 ? 1 : inp.steer < -0.3 ? -1 : 0;
+    if (r.shovePending && shoveSide && r.shoveCd <= 0 && r.grounded && !inp.jump && r.charge <= 0.05 && !this.proxying) {
+      r.shovePending = false;
       r.shoveCd = 1.2;
+      r.shoveT = SHOVE_TIME;
+      r.shoveDir = shoveSide;
       for (const o of this.riders) {
         if (o === r || o.finished) continue;
-        if (Math.abs(o.s - r.s) < 3.2 && Math.abs(o.x - r.x) < 2.8) this.applyHit(o, 'shove', r);
+        const dx = (o.x - r.x) * shoveSide;
+        // (heights above each one's own snow: on a banked slope the snow beside you can be metres higher or lower)
+        const up = (q: RState) => q.y - this.track.groundY(q.s, q.x);
+        if (Math.abs(o.s - r.s) < 3 && dx > -0.4 && dx < 3.2 && Math.abs(up(o) - up(r)) < 1.6) this.applyHit(o, 'shove', r);
       }
     }
     r.shoveWas = inp.shove;
@@ -1015,8 +1036,8 @@ export class Sim {
     // the wobble starts out pushing the way you came on tipping, and changes its mind every second or so
     const ph = r.grind * 1.3 + r.idx * 1.9;
     const wobble = (Math.cos(g * 2.3) * Math.sign(Math.sin(ph) || 1) * 1.1 + Math.sin(g * 5.3 + ph) * 0.55) * steady;
-    // the stick balances you crouched too (a bit more gently, as it is also winding your trick)
-    r.balV += (r.bal * tip + wobble + inp.steer * (crouching ? 4 : 6.5)) * dt;
+    // the stick balances you crouched too, 30% more gently (it is also winding your trick)
+    r.balV += (r.bal * tip + wobble + inp.steer * 6.5 * (crouching ? 0.7 : 1)) * dt;
     r.balV *= Math.exp(-0.9 * dt);
     r.bal += r.balV * dt;
     r.lean = r.bal * 0.9 + Math.sin(this.t * 9) * 0.06;
@@ -1546,22 +1567,16 @@ export class Sim {
       return;
     }
     const stab = o.stats.stability;
-    const bounced = by === 'shove' && stab >= 9 && !!from && from.stats.stability < 9;
     if (by === 'hazard') o.tally.wipeouts++;
-    else if (!bounced) {
+    else {
       o.tally.downed++;
       if (from && from !== o) o.tally.by[from.idx] = (o.tally.by[from.idx] ?? 0) + 1;
     }
     if (by === 'shove') {
-      if (stab >= 9 && from && from.stats.stability < 9) {
-        from.stumble = 0.8;
-        from.v *= 0.85;
-        this.emit({ t: 'hit', r: from.idx, by, blocked: false });
-        return;
-      }
-      o.stumble = 0.9 - stab * 0.05;
-      o.v *= 0.82;
-      o.x += from ? Math.sign(o.x - from.x || 1) * 1.2 : 0;
+      // knocked flying the way the punch went
+      this.wipeout(o);
+      o.v *= 0.75;
+      o.x += from ? Math.sign(o.x - from.x || 1) * 0.8 : 0;
     } else if (by === 'snowball' || by === 'mine' || by === 'penguins' || by === 'decoy') {
       o.spinout = 1.3 - stab * 0.05;
       o.v *= 0.55;

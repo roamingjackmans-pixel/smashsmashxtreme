@@ -106,7 +106,12 @@ function run(lat: number, jit: number, seconds: number) {
     for (const r of guest.riders) {
       if (r.local || !r.netIn) continue;
       const truth = host.riders[r.idx];
-      if (truth.crash > 0 || r.crash > 0 || truth.finished) continue;
+      if (truth.crash > 0 || r.crash > 0 || truth.finished) {
+        // not measured while down: and the next frame is not compared with where they were before it
+        lastDrawn.delete(r.idx);
+        lastTrue.delete(r.idx);
+        continue;
+      }
       const drawn = { s: r.s + (r.vis?.s ?? 0), x: r.x + (r.vis?.x ?? 0) };
       const e = Math.hypot(drawn.s - truth.s, drawn.x - truth.x);
       err += e;

@@ -1,7 +1,7 @@
 // The one WebGL renderer: draws a Sim (riders, items, effects) with a chase camera, or the Locker showroom.
 import * as THREE from 'three';
 import { riderById } from '../data/riders';
-import { AVALANCHE_SPRAY, uberRate, type RState, type Sim } from '../game/sim';
+import { AVALANCHE_SPRAY, SHOVE_TIME, uberRate, type RState, type Sim } from '../game/sim';
 import { uberShow, type UberShow } from './uberPace';
 import { buildWorld, type WorldBits } from './world';
 import { mat, RiderModel, setEnvMap } from './riderModel';
@@ -442,6 +442,8 @@ export class View {
           tumble: r.tumble,
           crashing: r.crash > 0,
           grinding: r.grind >= 0,
+          shove: r.shoveT > 0 ? 1 - r.shoveT / SHOVE_TIME : 0,
+          shoveDir: r.shoveDir,
           boosting: r.boosting || r.rocket > 0,
           t: this.t,
         },
