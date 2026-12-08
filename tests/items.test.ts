@@ -54,6 +54,20 @@ describe('the wild items', () => {
     expect(yeti.v * 3.6).toBeGreaterThan(140);
     expect(hit).toBe(true);
   });
+  it('an Avalanche outruns even a boosting rider', () => {
+    const sim = field(1);
+    const [a] = sim.riders;
+    run(sim, 30);
+    a.v = 30;
+    a.item = 'avalanche';
+    a.ammo = 1;
+    sim.useItem(a);
+    const p = sim.projs.find((q) => q.kind === 'avalanche')!;
+    const s0 = p.s;
+    run(sim, 60 * 5);
+    // a rider flat out on boost goes about 40 m/s (144 km/h): in 5 s the avalanche is well clear of one
+    expect(p.s - s0).toBeGreaterThan(40 * 5 + 30);
+  });
   it('a Frost Comet lands on the leader', () => {
     const sim = field(3);
     run(sim, 30);

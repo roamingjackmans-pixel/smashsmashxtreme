@@ -38,6 +38,67 @@ describe('rails', () => {
     expect(crashed).toBe(false);
     expect(back).toBe(true);
   });
+
+  const onRail = () => {
+    const o = one();
+    const T = o.sim.track;
+    const rl = T.rails.find((x) => !x.sky && x.s1 - x.s0 > 70)!;
+    o.r.s = rl.s0 + 1;
+    o.r.x = T.railX(rl, o.r.s);
+    o.r.y = T.groundY(o.r.s, o.r.x);
+    o.r.v = 20;
+    o.step({}, 30);
+    expect(o.r.grind).toBeGreaterThanOrEqual(0);
+    return { ...o, rl };
+  };
+  for (const [name, inp, chamber, dir] of [
+    ['spin right', { steer: 1 }, 1, 1],
+    ['spin left', { steer: -1 }, 1, -1],
+    ['back flip', { up: -1 }, 2, -1],
+    ['front flip', { up: 1 }, 2, 1],
+  ] as const)
+    it(`chamber a ${name} on a rail: crouch while grinding, let go to pop off turning that way`, () => {
+      const { r, step } = onRail();
+      step({ jump: true, ...inp }, 30);
+      // still grinding while wound up
+      expect(r.grind).toBeGreaterThanOrEqual(0);
+      expect(r.charge).toBeGreaterThan(0.9);
+      step({}, 1);
+      expect(r.grind).toBe(-1);
+      expect(r.chamber).toBe(chamber);
+      expect(r.chDir).toBe(dir);
+      expect(chamber === 1 ? r.spinV * dir : r.flipV * dir).toBeGreaterThan(0);
+      // and higher than a tap off the rail
+      expect(r.vy).toBeGreaterThan(8);
+    });
+
+  it('holding jump from the hop on does not throw you off when you let go', () => {
+    const { r, step } = onRail();
+    r.jumpWas = true;
+    r.charge = 0;
+    step({ jump: true }, 20);
+    step({}, 5);
+    expect(r.grind).toBeGreaterThanOrEqual(0);
+  });
+
+  it('riding off the end without jumping drops you to the snow, no launch', () => {
+    const { r, step, sim, rl } = onRail();
+    for (let i = 0; i < 600 && r.grind >= 0; i++) step({});
+    expect(r.grind).toBe(-1);
+    expect(r.vy).toBeLessThanOrEqual(0);
+    const endY = sim.track.railY(rl, rl.s1);
+    let top = r.y;
+    let frames = 0;
+    for (; frames < 120 && !r.grounded; frames++) {
+      step({});
+      top = Math.max(top, r.y);
+    }
+    expect(top).toBeLessThanOrEqual(endY + 0.05);
+    // a step down, not a float out over the hill
+    expect(frames).toBeLessThan(36);
+    expect(r.grounded).toBe(true);
+    expect(r.crash).toBe(0);
+  });
 });
 
 describe('Ubers with XTREME lit', () => {

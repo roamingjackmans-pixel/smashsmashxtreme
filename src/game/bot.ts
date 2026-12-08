@@ -39,6 +39,11 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
         }
         if (Math.abs(r.x - rl.x0) < 1 && rl.s0 - r.s < 4) inp.jump = true;
       }
+    // on a rail: the good ones crouch near its end and wind up a trick to pop off with (the end lets go for them)
+    if (r.grind >= 0 && (showoff || sk > 0.4)) {
+      const left = T.rails[r.grind].s1 - r.s;
+      if (left > 0 && left < r.v * 0.55) inp.jump = true;
+    }
     if (sim.items && !r.item && want < 2)
       for (const bx of T.boxes) {
         if (bx.s < r.s + 5 || bx.s > ahead + 20) continue;

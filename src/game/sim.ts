@@ -643,20 +643,7 @@ export class Sim {
       r.vy = lift > 0 ? lift * airK : lift;
       r.y = Math.max(prevY, gy);
       this.takeOff(r);
-      // a chambered jump: wound up with the stick while crouched
-      if (charged > 0.25 && Math.max(Math.abs(r.chFlip), Math.abs(r.chSpin)) > 0.5) {
-        const rates = airRates(r);
-        if (Math.abs(r.chFlip) >= Math.abs(r.chSpin)) {
-          r.chamber = 2;
-          r.chDir = Math.sign(r.chFlip);
-          r.flipV = r.chDir * rates.flip;
-        } else {
-          r.chamber = 1;
-          r.chDir = Math.sign(r.chSpin);
-          r.spinV = r.chDir * rates.spin;
-        }
-      }
-      r.chSpin = r.chFlip = 0;
+      this.chamberJump(r, charged);
       this.emit({ t: 'jump', r: r.idx });
       return;
     }
@@ -665,6 +652,23 @@ export class Sim {
     // rails: ride onto one's low start, or hop on if you jump next to one
     if (T.rails.length) this.tryRail(r, true, inp.jump);
     void w;
+  }
+
+  /** a chambered jump (off the snow or a rail): wound up with the stick while crouched, it leaves already turning */
+  private chamberJump(r: RState, charged: number): void {
+    if (charged > 0.25 && Math.max(Math.abs(r.chFlip), Math.abs(r.chSpin)) > 0.5) {
+      const rates = airRates(r);
+      if (Math.abs(r.chFlip) >= Math.abs(r.chSpin)) {
+        r.chamber = 2;
+        r.chDir = Math.sign(r.chFlip);
+        r.flipV = r.chDir * rates.flip;
+      } else {
+        r.chamber = 1;
+        r.chDir = Math.sign(r.chSpin);
+        r.spinV = r.chDir * rates.spin;
+      }
+    }
+    r.chSpin = r.chFlip = 0;
   }
 
   private takeOff(r: RState): void {
@@ -883,6 +887,10 @@ export class Sim {
         r.grind = i;
         r.grindT = 0;
         r.grounded = false;
+        // the crouch that hopped you on is spent: to chamber off the rail, press jump again on it
+        r.charge = 0;
+        r.chSpin = r.chFlip = 0;
+        r.jumpWas = true;
         r.x = rx;
         r.y = ry;
         r.head = T.railHead(rl, r.s);
@@ -903,23 +911,48 @@ export class Sim {
     r.y = T.railY(rl, r.s);
     // facing along the rail, so hopping off a slanted rail carries on its line (and comes back down on it)
     r.head = T.railHead(rl, r.s);
-    r.lean = Math.sin(this.t * 9) * 0.25 + inp.steer * 0.5;
     // grinding builds boost and points
     r.boost = Math.min(1, r.boost + dt * 0.18);
     this.addLetterPts(r, dt * 400);
-    const off = r.s >= rl.s1 || (inp.jump && !r.jumpWas && r.grindT > 0.2);
+    // jump off the way you jump off the snow: press to crouch (still grinding), wind up a spin or flip with the stick,
+    // let go to pop off already turning. The end of the rail counts as letting go.
+    const crouching = inp.jump && (r.charge > 0 || !r.jumpWas);
+    if (crouching) {
+      r.charge = Math.min(1, r.charge + dt * 2);
+      r.chSpin += (inp.steer - r.chSpin) * Math.min(1, dt * 7);
+      r.chFlip += (inp.up - r.chFlip) * Math.min(1, dt * 7);
+      r.lean += (inp.steer * 0.6 - r.lean) * Math.min(1, dt * 7);
+    } else r.lean = Math.sin(this.t * 9) * 0.25 + inp.steer * 0.5;
+    const released = !inp.jump && r.jumpWas && r.charge > 0;
+    const off = r.s >= rl.s1 || released;
     r.jumpWas = inp.jump;
     if (off) {
       const pts = Math.round(200 + r.grindT * 350);
       const book = ['r-grind'];
       if (r.grindT >= 3) book.push('r-long');
+      const charged = r.charge;
+      r.charge = 0;
       r.grind = -1;
       r.grounded = false;
-      r.vy = 6.5;
+      // a wound-up pop goes higher than a tap, so a chambered spin has the air to come round; riding off the end
+      // without jumping just drops you down onto the snow
+      r.vy = charged > 0 ? 6.5 + jumpPop(charged) * 0.5 * airScale(r.stats) : 0;
       this.takeOff(r);
+      this.chamberJump(r, charged);
       r.fromRail = true;
       this.bank(r, `${r.grindT >= 3 ? 'Long ' : ''}Rail Grind`, pts, book, false);
-      this.emit({ t: 'jump', r: r.idx });
+      if (charged > 0) this.emit({ t: 'jump', r: r.idx });
+      else {
+        // a rail that ends at the snow: step straight down onto it and ride on
+        const gy = T.groundY(r.s, r.x);
+        // leave going down the slope with it (not level, which floats you out over the falling hill)
+        r.vy = Math.min(0, (T.groundY(r.s + r.v * 0.1, r.x) - gy) / 0.1);
+        if (r.y - gy < 0.7) {
+          r.y = gy;
+          r.grounded = true;
+          r.fromRail = false;
+        }
+      }
     }
   }
 
@@ -1115,7 +1148,7 @@ export class Sim {
     } else if (it === 'snowball') fire.proj = [this.newProj('snowball', r, r.s + 2.5, r.x, r.y + 1.2, r.v + 24, 0, 3, 0.9)];
     else if (it === 'mine') fire.proj = [this.newProj('mine', r, r.s - 3, r.x, T.groundY(r.s - 3, r.x), 0, 0, 45, 1.5)];
     else if (it === 'decoy') fire.proj = [this.newProj('decoy', r, r.s - 4, r.x, T.baseY(r.s - 4, r.x) + 1.5, 0, 0, 60, 1.2)];
-    else if (it === 'avalanche') fire.proj = [this.newProj('avalanche', r, r.s + 5, r.x, r.y + 2.5, Math.max(r.v + 10, 34), (this.rnd() - 0.5) * 8, 9, 3.2)];
+    else if (it === 'avalanche') fire.proj = [this.newProj('avalanche', r, r.s + 5, r.x, r.y + 2.5, Math.max(r.v + 16, 42), (this.rnd() - 0.5) * 8, 9, 3.2)];
     else if (it === 'penguins') {
       // a line of penguins across the trail ahead, each waddling its own way
       const s0 = r.s + 70;
@@ -1253,6 +1286,8 @@ export class Sim {
         const gy = T.groundY(p.s, p.x) + 1;
         p.y += (gy - p.y) * Math.min(1, dt * 5);
       } else if (p.kind === 'avalanche') {
+        // it gathers speed as it rolls, so even a boosting rider can't ride alongside it for long
+        p.v = Math.min(60, p.v + 2.5 * dt);
         p.s += p.v * dt;
         p.x += p.vx * dt;
         const w = T.wAt(p.s);

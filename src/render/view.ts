@@ -8,13 +8,14 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { avalancheLook, beastLook, boostColor, cometLook, mineLook, paradeLook, shieldColor, snowballLook, type Beast } from './cosmetics';
 
 const tmp = { x: 0, y: 0, z: 0 };
+const VA = new THREE.Vector3();
 const V = new THREE.Vector3();
 const V2 = new THREE.Vector3();
 const Q = new THREE.Quaternion();
 const E = new THREE.Euler();
 const S = new THREE.Vector3();
 const M = new THREE.Matrix4();
-const COL = { snow: new THREE.Color(), boost: new THREE.Color(), rocket: new THREE.Color(0xff7a1a), rail: new THREE.Color(0xffd24a), x: new THREE.Color(), white: new THREE.Color(0xffffff) };
+const COL = { snow: new THREE.Color(), boost: new THREE.Color(), rocket: new THREE.Color(0xff7a1a), rail: new THREE.Color(0xffd24a), x: new THREE.Color(), white: new THREE.Color(0xffffff), glow: new THREE.Color() };
 
 class Particles {
   pts: THREE.Points;
@@ -85,10 +86,54 @@ function dotTex(): THREE.Texture {
   return dot;
 }
 
+let glowT: THREE.Texture | null = null;
+/** a soft round glow, bright in the middle */
+function glowTex(): THREE.Texture {
+  if (glowT) return glowT;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+  gr.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+  gr.addColorStop(0.7, 'rgba(255,255,255,0.12)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  glowT = new THREE.CanvasTexture(c);
+  return glowT;
+}
+let ringT: THREE.Texture | null = null;
+/** a glowing ring, for the snow under a powered-up rider */
+function ringTex(): THREE.Texture {
+  if (ringT) return ringT;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(64, 64, 20, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,0)');
+  gr.addColorStop(0.55, 'rgba(255,255,255,0.25)');
+  gr.addColorStop(0.8, 'rgba(255,255,255,1)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  ringT = new THREE.CanvasTexture(c);
+  return ringT;
+}
+/** the colour each running power glows (several at once take turns) */
+const POWER_GLOW: [keyof RState, number][] = [
+  ['moon', 0x8f5cff],
+  ['magnet', 0xff3355],
+  ['rocket', 0xff8a1a],
+];
+
 interface RiderView {
   model: RiderModel;
   shadow: THREE.Mesh;
   bubble: THREE.Mesh;
+  /** a powered-up rider's aura, and the ring on the snow under them */
+  aura: THREE.Sprite;
+  ring: THREE.Mesh;
   tag: THREE.Sprite | null;
   key: string;
 }
@@ -197,6 +242,8 @@ export class View {
       r.model.dispose();
       r.shadow.removeFromParent();
       r.bubble.removeFromParent();
+      r.aura.removeFromParent();
+      r.ring.removeFromParent();
       r.tag?.removeFromParent();
     }
     this.riders = [];
@@ -232,12 +279,20 @@ export class View {
       const bubble = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x7fe9ff, transparent: true, opacity: 0.28, depthWrite: false }));
       bubble.visible = false;
       this.scene.add(bubble);
+      // plain (not additive) blending: an additive glow washes out to nothing against white snow
+      const aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), transparent: true, depthWrite: false }));
+      aura.visible = false;
+      this.scene.add(aura);
+      const ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringTex(), transparent: true, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.visible = false;
+      this.scene.add(ring);
       let tag: THREE.Sprite | null = null;
       if (names && r.idx !== followIdx) {
         tag = nameTag(r.name, r.human ? '#ffe14d' : '#ffffff');
         this.scene.add(tag);
       }
-      this.riders.push({ model, shadow, bubble, tag, key: `${r.riderId}:${r.outfit}:${r.gear}` });
+      this.riders.push({ model, shadow, bubble, aura, ring, tag, key:`${r.riderId}:${r.outfit}:${r.gear}` });
     }
     // falling snow (or embers) around the camera
     const n = th.embers ? 500 : Math.round(1400 * th.snowfall);
@@ -322,6 +377,7 @@ export class View {
       m.root.visible = show;
       rv.shadow.visible = show && d2 > 26 * 26;
       m.castShadows(d2 < 30 * 30);
+      rv.aura.visible = rv.ring.visible = false;
       if (!show) return;
       // a rider on a Yeti Rampage is drawn as a giant running yeti
       if (r.rampage > 0) {
@@ -391,6 +447,42 @@ export class View {
       rv.bubble.visible = r.shield > 0;
       if (rv.bubble.visible) (rv.bubble.material as THREE.MeshBasicMaterial).color.setHex(shieldColor(r.looks?.powers?.shield));
       if (rv.bubble.visible) rv.bubble.position.set(m.root.position.x, m.root.position.y + 0.9, m.root.position.z);
+      // a power running (Moon Boots, a magnet, a rocket): the rider glows its colour, with a ring on the snow below,
+      // fading out over its last second
+      let glowLeft = 0;
+      let glowC = -1;
+      const on = POWER_GLOW.filter(([k]) => (r[k] as number) > 0);
+      if (on.length && r.crash <= 0) {
+        const [k, c] = on[Math.floor(this.t * 1.5) % on.length];
+        glowLeft = Math.min(1, r[k] as number);
+        glowC = c;
+      }
+      if (glowC >= 0) {
+        const pulse = 0.8 + Math.sin(this.t * 7 + i) * 0.2;
+        // in the air it stays soft, so the trick still shows through it
+        const a = glowLeft * (r.grounded || r.grind >= 0 ? 0.85 : 0.55) * pulse;
+        const am = rv.aura.material as THREE.SpriteMaterial;
+        am.color.setHex(glowC);
+        am.opacity = a;
+        // just behind the rider as the camera sees them: a halo around them, never a tint over them
+        rv.aura.position.set(m.root.position.x, m.root.position.y + 0.95, m.root.position.z);
+        VA.subVectors(rv.aura.position, camP).setY(0).normalize();
+        rv.aura.position.addScaledVector(VA, 0.7);
+        rv.aura.scale.setScalar(3.4 + pulse * 0.6);
+        rv.aura.visible = true;
+        const rm = rv.ring.material as THREE.MeshBasicMaterial;
+        rm.color.setHex(glowC);
+        rm.opacity = glowLeft * Math.max(0.25, 1 - hgt * 0.12);
+        rv.ring.position.set(rv.shadow.position.x, rv.shadow.position.y + 0.03, rv.shadow.position.z);
+        rv.ring.rotation.set(-Math.PI / 2, 0, this.t * 1.5);
+        rv.ring.scale.setScalar(2.6 + Math.sin(this.t * 5 + i) * 0.25);
+        rv.ring.visible = true;
+        // and a few sparkles of it
+        if (Math.random() < 0.35) {
+          T.world(S, X + (Math.random() - 0.5) * 1.2, Y + 0.3 + Math.random() * 1.4, tmp);
+          this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 1.5, 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 1.5, 0.5, COL.glow.setHex(glowC));
+        }
+      }
       if (rv.tag) {
         rv.tag.position.set(m.root.position.x, m.root.position.y + 2.4, m.root.position.z);
         rv.tag.visible = this.camera.position.distanceToSquared(m.root.position) > 64;
