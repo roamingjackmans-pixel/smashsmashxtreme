@@ -6,6 +6,7 @@
 import type { Socket } from 'socket.io-client';
 import type { EventKind } from '../data/courses';
 import type { Looks } from '../data/cosmetics';
+import type { Stats } from '../data/riders';
 import type { Entrant, RState, Sim, SimEvent } from '../game/sim';
 import { getToken, serverBase } from './api';
 import { applyState, HostClock, packState, SEND_HZ } from './sync';
@@ -28,6 +29,8 @@ export interface RoomCfg {
   event: EventKind;
   items: boolean;
   bots: number;
+  /** everyone rides at base: no upgrades, starter board or skis (bots too), so it is all down to riding */
+  base?: boolean;
 }
 export interface StartMsg {
   k: 'start';
@@ -54,7 +57,7 @@ type Msg =
   | { k: 'smack'; r: number; by: string; from: number; to?: { s: number; x: number; y: number } }
   | { k: 'end'; results: Result[] }
   | { k: 'lobby' }
-  | { k: 'looks'; looks?: Looks };
+  | { k: 'looks'; looks?: Looks; up?: Partial<Stats> };
 
 export class Online {
   socket: Socket | null = null;
@@ -62,7 +65,7 @@ export class Online {
   host = false;
   me = '';
   seats: Seat[] = [];
-  cfg: RoomCfg = { course: 'sunpeak', event: 'race', items: true, bots: 3 };
+  cfg: RoomCfg = { course: 'sunpeak', event: 'race', items: true, bots: 3, base: false };
   sim: Sim | null = null;
   status = '';
   /** a guest's estimate of the host's race clock */
@@ -72,6 +75,9 @@ export class Online {
   /** what each player wears (guests send theirs to the host, who puts them in the start message) */
   myLooks: Looks | undefined;
   private looksBy = new Map<string, Looks>();
+  /** each player's upgrades, sent the same way, so every game simulates every rider with their real stats */
+  myUp: Partial<Stats> | undefined;
+  private upBy = new Map<string, Partial<Stats>>();
   private sendT = 0;
   private endSent = false;
   private firstFinish = 0;
@@ -132,11 +138,11 @@ export class Online {
     const r = await this.ack<{ room: RoomView }>('room:join', { code, chars: this.chars(riderId, outfit, gear, name) });
     this.view(r.room);
     this.host = false;
-    this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks });
+    this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks, up: this.myUp });
   }
   setRider(riderId: string, outfit: number, gear: string, name: string): void {
     this.socket?.emit('room:chars', { chars: this.chars(riderId, outfit, gear, name) });
-    if (!this.host) this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks });
+    if (!this.host) this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks, up: this.myUp });
   }
   leave(): void {
     this.socket?.emit('room:leave');
@@ -172,7 +178,7 @@ export class Online {
   /** host: build the start message (people first, then bots) and send it */
   start(myUserId: string, botPick: () => Entrant[]): StartMsg {
     this.me = myUserId;
-    const entrants: Entrant[] = this.seats.map((s) => ({ riderId: s.riderId, name: s.name, outfit: 0, gear: s.gear, local: false, human: true, bot: false, owner: s.userId, looks: s.userId === myUserId ? this.myLooks : this.looksBy.get(s.userId) }));
+    const entrants: Entrant[] = this.seats.map((s) => ({ riderId: s.riderId, name: s.name, outfit: 0, gear: s.gear, local: false, human: true, bot: false, owner: s.userId, looks: s.userId === myUserId ? this.myLooks : this.looksBy.get(s.userId), up: s.userId === myUserId ? this.myUp : this.upBy.get(s.userId) }));
     entrants.push(...botPick());
     const m: StartMsg = { k: 'start', seed: Math.floor(Math.random() * 1e9), cfg: { ...this.cfg }, entrants };
     this.endSent = false;
@@ -290,6 +296,7 @@ export class Online {
     if (!this.host) return;
     if (m.k === 'looks') {
       if (m.looks) this.looksBy.set(_from, m.looks);
+      if (m.up) this.upBy.set(_from, m.up);
       return;
     }
     if (m.k === 'ping') {

@@ -202,7 +202,7 @@ export interface Entrant {
   bot: boolean;
   owner?: string;
   skill?: number;
-  /** the rider's spent upgrade points (only for the riders this game simulates) */
+  /** the stats the rider's spent upgrade points add (online, every player's own, passed on by the host) */
   up?: Partial<Stats>;
   looks?: Looks;
 }

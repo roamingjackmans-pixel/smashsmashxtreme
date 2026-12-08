@@ -13,6 +13,7 @@ import { endFrame, onDevice, PAD, padPressed, pollPad, readInput, rumble, touch,
 import { padNav } from './ui/padnav';
 import { account, forgot, Friends, onAccount, resetPassword, restore, signIn, signOut, type Friend, type FriendsView } from './net/api';
 import { Online, type Result, type StartMsg } from './net/online';
+import { raceEntrants } from './net/entrants';
 import { smoothProxies } from './net/sync';
 import { View } from './render/view';
 import { bookPct, courseUnlocked, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor } from './save';
@@ -635,6 +636,7 @@ function onlineMenu(): void {
 /** your rider, outfit, gear and name, for joining or hosting a room (and your looks, for the host to pass on) */
 function myRiderArgs(): [string, number, string, string] {
   online.myLooks = looksFor(profile.rider);
+  online.myUp = upgradeStats(profile.rider);
   const lo = loadout(profile.rider);
   return [profile.rider, lo.outfit, lo.gear, account.user!.name];
 }
@@ -792,6 +794,8 @@ function lobby(): void {
       <label>Event</label><div class="toggle" data-k="event">${['race', 'showoff'].map((x) => `<button class="${c.event === x ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
       <label>Items</label><div class="toggle" data-k="items">${['true', 'false'].map((x) => `<button class="${String(c.items) === x ? 'on' : ''}" data-v="${x}">${x === 'true' ? 'On' : 'Off'}</button>`).join('')}</div>
       <label>Bots</label><div class="toggle" data-k="bots">${[0, 1, 2, 3, 4].map((x) => `<button class="${c.bots === x ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
+      <label>Upgrades &amp; gear</label><div class="toggle" data-k="base">${[['false', 'Earned'], ['true', 'Base']].map(([x, n]) => `<button class="${String(!!c.base) === x ? 'on' : ''}" data-v="${x}">${n}</button>`).join('')}</div>
+      <p class="hint" style="margin:4px 0 0">${c.base ? 'Everyone rides at base: no upgrades, starter board or skis (bots too).' : 'Everyone rides with their own upgrades and best gear.'}</p>
       ${online.host ? '' : '<p class="hint">The host picks the event.</p>'}`;
     if (online.host)
       cfg.querySelectorAll<HTMLElement>('.toggle').forEach((t) =>
@@ -802,6 +806,7 @@ function lobby(): void {
           if (k === 'event') c.event = v as EventKind;
           if (k === 'items') c.items = v === 'true';
           if (k === 'bots') c.bots = Number(v);
+          if (k === 'base') c.base = v === 'true';
           online.sendCfg();
           draw();
         }),
@@ -829,6 +834,7 @@ function lobby(): void {
       (id) => {
         const lo = loadout(id);
         online.myLooks = looksFor(id);
+        online.myUp = upgradeStats(id);
         online.setRider(id, lo.outfit, lo.gear, account.user!.name);
         lobby();
       },
@@ -914,7 +920,7 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
 
 function startOnline(m: StartMsg): void {
   const myId = account.user!.id;
-  const entrants = m.entrants.map((e) => ({ ...e, local: e.bot ? online.host : e.owner === myId, up: e.owner === myId ? upgradeStats(e.riderId) : undefined, looks: e.owner === myId ? looksFor(e.riderId) : e.looks }));
+  const entrants = raceEntrants(m, myId, online.host).map((e) => (e.owner === myId ? { ...e, up: m.cfg.base ? undefined : upgradeStats(e.riderId), looks: looksFor(e.riderId) } : e));
   const sim = new Sim(courseById(m.cfg.course), m.cfg.event, m.cfg.items, entrants, m.seed);
   online.attach(sim, myId);
   online.onEvent = (e) => handleEvent(e);
