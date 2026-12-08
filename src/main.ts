@@ -1125,9 +1125,6 @@ function handleEvent(e: SimEvent): void {
         lastPad = performance.now();
       }
       break;
-    case 'lap':
-      if (mine) hud.big('Back to the top!', true, 1400);
-      break;
     case 'slip':
       if (mine) {
         hud.big('Lost your balance!', false, 1200);
@@ -1155,8 +1152,8 @@ function handleEvent(e: SimEvent): void {
       if (mine) {
         sfx.finish();
         const r = sim.riders[R.me];
-        // over the line: FINISH (with your place in a race); a showoff ends on the clock: TIME
-        hud.big(sim.event === 'showoff' ? 'TIME!' : sim.event === 'race' ? `FINISH! ${r.place}${['st', 'nd', 'rd'][r.place - 1] ?? 'th'}` : 'FINISH!', true, 2200);
+        // over the line: FINISH (with your place in a race); a showoff that ran out of time: TIME
+        hud.big(sim.event === 'showoff' && sim.timeLimit && sim.clock >= sim.timeLimit ? 'TIME!' : sim.event === 'race' ? `FINISH! ${r.place}${['st', 'nd', 'rd'][r.place - 1] ?? 'th'}` : 'FINISH!', true, 2200);
         if (sim.event === 'race' && r.place === 1) say(r.rider.shout, true);
         R.endAt = sim.t + 2.6;
       }

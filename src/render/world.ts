@@ -647,9 +647,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     group.add(g);
   };
   gate(18, 'SMASH SMASH XTREME', theme.accent);
-  // the bottom: the finish in a race; in a showoff it takes you back to the top
-  const show = T.event === 'showoff';
-  gate(T.length, show ? 'BACK TO THE TOP' : 'FINISH', show ? theme.accent : 0x111111);
+  gate(T.length, 'FINISH', 0x111111);
   // and a chequered line across the snow, so it can't be missed (even flying over the banner)
   {
     const cv = document.createElement('canvas');
