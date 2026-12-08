@@ -1171,7 +1171,7 @@ export class Sim {
     for (const run of r.uberRuns) {
       const u = r.rider.ubers[run.slot];
       uberPts += u.points * (1 + Math.max(0, run.p - 1) * UBER_EXTRA);
-      uberNames.push(run.p >= 1.15 ? `${u.name} ${Math.round(run.p * 100)}%` : u.name);
+      uberNames.push(u.name);
       book.push(`u${run.slot}`);
     }
     if (uberNames.length > 1) parts.push(`${['', '', 'Double', 'Triple', 'Quadruple'][uberNames.length] ?? 'Mega'} Uber (${uberNames.join(' + ')})`);
