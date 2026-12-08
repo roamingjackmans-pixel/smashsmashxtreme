@@ -556,9 +556,23 @@ export class Sim {
     if (rg.I > 1.5 && r.grind < 0) {
       const d = r.x - rg.c;
       const lim2 = rg.I * 0.72;
-      if (Math.abs(d) < lim2 && r.y < T.baseY(r.s, r.x) + 1.5) {
-        r.x = rg.c + Math.sign(d || 1) * lim2;
-        this.glance(r, Math.sign(d || 1));
+      const side = Math.sign(d || 1);
+      const above = r.y - T.baseY(r.s, r.x);
+      if (!r.grounded && Math.abs(d) < lim2) {
+        // coming down over it out of the air: drift over into the nearer trail on the way down (as fast as it takes to
+        // be clear by touchdown, up to a quick sidestep), never a snap of metres in one frame
+        const fall = Math.max(0, -r.vy);
+        const tLand = above > 0 ? (fall + Math.sqrt(fall * fall + 2 * G_AIR * above)) / G_AIR : 0;
+        if (r.vy < 0 || above < 3) {
+          const need = lim2 - Math.abs(d);
+          const speed = Math.min(18, Math.max(4, need / Math.max(0.12, tLand - 0.1)));
+          r.x += side * Math.min(need, speed * dt);
+        }
+      } else if (Math.abs(d) < lim2 && above < 1.5) {
+        // riding into its foot you glance off; landed well up it (a short drop), you step off it quickly instead
+        const need = lim2 - Math.abs(d);
+        r.x += side * Math.min(need, 18 * dt);
+        this.glance(r, side);
       }
     }
 
