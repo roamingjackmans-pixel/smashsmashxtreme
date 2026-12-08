@@ -8,6 +8,15 @@ import { GRAB_NAMES, GRAB_POINTS, resolveGrab, spinPoints, XTREME } from '../dat
 
 /** seconds XTREME lasts after your last trick */
 export const XTREME_HOLD = 15;
+/**
+ * How long the XTREME clock can hold once it has been lit for `age` seconds: 15 at first, down to 8 by half a minute
+ * in and 6 by a minute, so keeping it lit gets harder the longer you have had it.
+ */
+export function xtremeCap(age: number): number {
+  return Math.max(6, XTREME_HOLD - 7 * Math.min(1, age / 30) - Math.max(0, age - 30) / 15);
+}
+/** a trick worth this many points fills the XTREME clock right up; smaller ones fill their share of it */
+export const XTREME_FULL = 6000;
 import type { Looks } from '../data/cosmetics';
 import { SKY_AIR, Track, rng, WALL } from './track';
 
@@ -122,6 +131,8 @@ export interface RState {
   xtreme: boolean;
   /** seconds of XTREME left: every landed trick or grind fills it back up, riding along drains it */
   xtremeT: number;
+  /** how long XTREME has been lit (its clock holds less and less) */
+  xtremeAge: number;
   item: ItemKind | null;
   ammo: number;
   roll: number;
@@ -387,6 +398,7 @@ export class Sim {
         letterPts: 0,
         xtreme: false,
         xtremeT: 0,
+        xtremeAge: 0,
         item: null,
         ammo: 0,
         roll: 0,
@@ -507,7 +519,9 @@ export class Sim {
     // XTREME only lasts while you keep tricking. The clock runs everywhere but on a rail, and it only goes out on the
     // snow, so a trick still in the air at zero lands in time to fill it back up
     if (r.xtreme) {
+      r.xtremeAge += dt;
       if (r.grind < 0) r.xtremeT = Math.max(0, r.xtremeT - dt);
+      r.xtremeT = Math.min(r.xtremeT, xtremeCap(r.xtremeAge));
       if (r.xtremeT <= 0 && r.grounded && r.grind < 0) {
         r.xtreme = false;
         r.letters = 0;
@@ -1216,7 +1230,12 @@ export class Sim {
     const mult = 1 + Math.min(chain, 8) * 0.25;
     const pts = Math.round(base * variety * mult);
     r.score += pts;
-    if (r.xtreme) r.xtremeT = XTREME_HOLD;
+    // a trick refills the XTREME clock by how big it was: a quick rail tap barely moves it, an Uber with a double flip
+    // fills it right up
+    if (r.xtreme) {
+      const cap = xtremeCap(r.xtremeAge);
+      r.xtremeT = Math.min(cap, r.xtremeT + cap * Math.min(1, pts / XTREME_FULL));
+    }
     r.boost = Math.min(1, r.boost + pts * 0.00011 * (0.6 + r.stats.boost * 0.07));
     this.addLetterPts(r, pts);
     if (!this.proxying) {
@@ -1241,6 +1260,7 @@ export class Sim {
       if (r.letters >= XTREME.length) {
         r.xtreme = true;
         r.xtremeT = XTREME_HOLD;
+        r.xtremeAge = 0;
         r.boost = 1;
         this.emit({ t: 'xtreme', r: r.idx });
       }

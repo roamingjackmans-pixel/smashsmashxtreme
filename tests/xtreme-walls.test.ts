@@ -2,7 +2,7 @@
 // walls or the ridge between two trails glances you off without stopping you.
 import { describe, expect, it } from 'vitest';
 import { COURSES } from '../src/data/courses';
-import { Sim, XTREME_HOLD, noInput, type Input } from '../src/game/sim';
+import { Sim, XTREME_FULL, XTREME_HOLD, noInput, type Input } from '../src/game/sim';
 
 function one() {
   const sim = new Sim(COURSES[0], 'race', false, [{ riderId: 'skye', name: 'R', outfit: 0, gear: 's-rent', local: true, human: true, bot: false }], 1);
@@ -32,12 +32,13 @@ describe('XTREME', () => {
     // (a rail grind on the way banks points and refills it once or twice, so allow some slack)
     expect(t / 60).toBeLessThan(XTREME_HOLD * 2.5);
   });
-  it('a landed trick fills the clock back up', () => {
+  it('a big enough landed trick fills the clock back up', () => {
     const { sim, r, step } = one();
     step({}, 10);
     r.xtreme = true;
     r.xtremeT = 3;
-    (sim as unknown as { bank: (r: unknown, n: string, p: number, b: string[], u: boolean) => void }).bank(r, 'Test', 500, [], false);
+    r.xtremeAge = 0;
+    (sim as unknown as { bank: (r: unknown, n: string, p: number, b: string[], u: boolean) => void }).bank(r, 'Test', XTREME_FULL, [], false);
     expect(r.xtremeT).toBe(XTREME_HOLD);
   });
 });

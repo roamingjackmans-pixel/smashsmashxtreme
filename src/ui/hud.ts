@@ -1,5 +1,5 @@
 // The race HUD: place, clock, score, boost meter with the XTREME letters, item slot, course progress, trick callouts.
-import { CARNAGE_PTS_PER_SEC, ITEM_INFO, XTREME_HOLD, type Sim } from '../game/sim';
+import { CARNAGE_PTS_PER_SEC, ITEM_INFO, xtremeCap, type Sim } from '../game/sim';
 import { XTREME } from '../data/tricks';
 
 const ord = (n: number) => `${n}<sup>${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}</sup>`;
@@ -106,8 +106,9 @@ export class Hud {
       this.last.x = r.xtreme;
     }
     // lit, the bar is XTREME's clock: it runs down unless you keep landing tricks, and blinks near the end
-    this.meterFill.style.width = `${(r.xtreme ? Math.max(0, r.xtremeT) / XTREME_HOLD : r.boost) * 100}%`;
-    this.meter.classList.toggle('low', r.xtreme && r.xtremeT < 4);
+    // (lit, the bar is the clock against what it can hold right now, which shrinks the longer XTREME lasts)
+    this.meterFill.style.width = `${(r.xtreme ? Math.max(0, r.xtremeT) / xtremeCap(r.xtremeAge) : r.boost) * 100}%`;
+    this.meter.classList.toggle('low', r.xtreme && r.xtremeT < 3);
     const it = r.roll > 0 ? 'roll' : r.item ?? '';
     if (it !== this.last.item) {
       this.last.item = it;
