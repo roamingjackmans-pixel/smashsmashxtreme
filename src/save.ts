@@ -107,13 +107,15 @@ export function outfitUnlocked(riderId: string, o: Outfit): boolean {
   if (n.kind === 'book') return bookPct(riderId) >= n.pct;
   return riderGolds(riderId) >= COURSES.length * 2;
 }
-export function gearUnlocked(id: string): boolean {
-  return totalGolds() >= (GEAR.find((g) => g.id === id)?.golds ?? 99);
+/** a board or skis is unlocked by that rider's own golds */
+export function gearUnlocked(id: string, riderId: string): boolean {
+  const g = GEAR.find((x) => x.id === id);
+  return !!g && g.discipline === riderById(riderId).discipline && riderGolds(riderId) >= g.golds;
 }
 export function loadout(riderId: string): { gear: string; outfit: number } {
   const r = riderById(riderId);
   const g = profile.gear[riderId];
-  const gear = g && gearUnlocked(g.gear) && GEAR.find((x) => x.id === g.gear)?.discipline === r.discipline ? g.gear : defaultGear(r.discipline);
+  const gear = g && gearUnlocked(g.gear, riderId) ? g.gear : defaultGear(r.discipline);
   const outfit = g && r.outfits[g.outfit] && outfitUnlocked(riderId, r.outfits[g.outfit]) ? g.outfit : 0;
   return { gear, outfit };
 }

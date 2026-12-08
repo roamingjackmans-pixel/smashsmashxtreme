@@ -198,9 +198,9 @@ function locker(riderId: string, back: () => void): void {
     const lo = loadout(riderId);
     view.showRider(riderId, lo.outfit, lo.gear, looksFor(riderId));
     d.querySelector('#gear')!.innerHTML = `<h3 class="x" style="margin:0 0 8px">${r.discipline === 'board' ? 'Boards' : 'Skis'}</h3>` + gearFor(r.discipline).map((g) => {
-      const un = gearUnlocked(g.id);
+      const un = gearUnlocked(g.id, riderId);
       const bon = Object.entries(g.bonus).map(([k, v]) => `+${v} ${STAT_NAMES[k as keyof typeof STAT_NAMES]}`).join(', ') || 'no bonus';
-      return `<div class="seat" style="${g.id === lo.gear ? 'outline:2px solid var(--yellow)' : ''}"><span class="medal" style="background:${hex(g.color)};border:3px solid ${hex(g.stripe)}"></span><div class="who">${esc(g.name)}<div class="hint" style="font-weight:400">${un ? esc(bon) + ' · ' + esc(g.blurb) : `🔒 ${g.golds} gold medals`}</div></div>${un && g.id !== lo.gear ? `<button class="smallbtn" data-g="${g.id}">Use</button>` : ''}</div>`;
+      return `<div class="seat" style="${g.id === lo.gear ? 'outline:2px solid var(--yellow)' : ''}"><span class="medal" style="background:${hex(g.color)};border:3px solid ${hex(g.stripe)}"></span><div class="who">${esc(g.name)}<div class="hint" style="font-weight:400">${un ? esc(bon) + ' · ' + esc(g.blurb) : `🔒 ${g.golds} gold medal${g.golds === 1 ? '' : 's'} with ${esc(r.name.split(' ')[0])} (${riderGolds(riderId)}/${g.golds})`}</div></div>${un && g.id !== lo.gear ? `<button class="smallbtn" data-g="${g.id}">Use</button>` : ''}</div>`;
     }).join('');
     const lk = looksFor(riderId);
     const nm = (id?: string, none = 'Standard') => esc(cosmeticById(id)?.name ?? none);
@@ -381,9 +381,13 @@ function circuit(riderId: string): void {
   view.exitShowroom();
   if (attract && view.sim !== attract) view.load(attract, 0, false);
   const next = nextUnlock();
+  // this rider's own next board or skis (their golds only)
+  const myG = riderGolds(riderId);
+  const nextGear = gearFor(r.discipline).find((g) => g.golds > myG);
+  const gearHint = nextGear ? `${esc(r.name.split(' ')[0])}'s next ${r.discipline === 'board' ? 'board' : 'skis'}: <b>${esc(nextGear.name)}</b> at ${nextGear.golds} golds (${myG} so far). ` : '';
   const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
     <div class="title">World Circuit: <em>${esc(r.name)}</em></div>
-    <div class="hint" style="margin-bottom:10px">Race: finish top 3 for a medal. Showoff: score big before the clock runs out. ${next ? `Next unlock: <b>${esc(next)}</b>` : 'Everything unlocked!'}</div>
+    <div class="hint" style="margin-bottom:10px">Race: finish top 3 for a medal. Showoff: score big before the clock runs out. ${gearHint}${next ? `Next unlock: <b>${esc(next)}</b>` : ''}</div>
     <div class="board">${COURSES.map((c) => {
       const open = courseUnlocked(c.id);
       const ev = (e: EventKind) => {
@@ -408,7 +412,6 @@ function nextUnlock(): string | null {
   const items: [number, string][] = [
     ...RIDERS.filter((r) => r.unlock > g).map((r) => [r.unlock, `${r.name} at ${r.unlock} golds`] as [number, string]),
     ...COURSES.filter((c) => c.unlock > g).map((c) => [c.unlock, `${c.name} at ${c.unlock} golds`] as [number, string]),
-    ...GEAR.filter((x) => x.golds > g).map((x) => [x.golds, `${x.name} at ${x.golds} golds`] as [number, string]),
   ];
   items.sort((a, b) => a[0] - b[0]);
   return items[0]?.[1] ?? null;
@@ -477,7 +480,7 @@ function howTo(): void {
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y shove · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
       <b class="x">Stick flicks</b><br>In the air, flick the left stick quickly to add a fast quarter turn that way. If a clean landing is within a quarter turn, the flick snaps you onto it, so a slow flip or spin that won't quite make it can be saved with a flick the right way.<br><br>
       <b class="x">Coins and the Store</b><br>Races pay coins by place (1st 500, 2nd 250, 3rd 100) and showoffs by medal (gold 500, silver 250, bronze 100). Spend them in the Store on crazy boards and skis, hats and helmets, clothes, accessories and power looks (your snowballs as fireballs, your rampage as a T-Rex...). Looks are per rider; power looks are yours everywhere, and other players see them. Looks never change stats: better boards and skis still come from gold medals.<br><br>
-      <b class="x">Medals and upgrades</b><br>Golds unlock riders, courses, boards and skis. Medals also earn that rider upgrade points for their stats, spent in the Locker: on each event bronze gives 3, silver 3 more and gold the last 4 (a straight gold gives all 10). Starters get little air and slow spins; upgrades and better gear fix that.
+      <b class="x">Medals and upgrades</b><br>Golds (all riders together) unlock riders and courses. Each rider unlocks better boards or skis with their own golds only (1, 2, 3, 4 and all 6). Medals also earn that rider upgrade points for their stats, spent in the Locker: on each event bronze gives 3, silver 3 more and gold the last 4 (a straight gold gives all 10). Starters get little air and slow spins; upgrades and better gear fix that.
     </div>`);
   on(d, '[data-back]', title);
 }
@@ -1011,7 +1014,7 @@ function snapshotUnlocks(riderId: string): string[] {
   const out: string[] = [];
   for (const r of RIDERS) if (riderUnlocked(r.id)) out.push(`New rider: ${r.name}`);
   for (const c of COURSES) if (courseUnlocked(c.id)) out.push(`New course: ${c.name}`);
-  for (const g of GEAR) if (gearUnlocked(g.id)) out.push(`New ${g.discipline === 'board' ? 'board' : 'skis'}: ${g.name}`);
+  for (const g of GEAR) if (gearUnlocked(g.id, riderId)) out.push(`New ${g.discipline === 'board' ? 'board' : 'skis'} for ${riderById(riderId).name.split(' ')[0]}: ${g.name}`);
   void riderId;
   return out;
 }

@@ -27,3 +27,18 @@ describe('upgrade points', () => {
     expect(upgradePoints('roxy').left).toBe(5);
   });
 });
+
+import { gearUnlocked, loadout } from '../src/save';
+describe('boards and skis unlock per rider', () => {
+  it('golds won with another rider do not count', () => {
+    profile.medals = { roxy: { 'sunpeak:race': 3, 'sunpeak:showoff': 3, 'aurora:race': 3 }, juno: {} };
+    profile.gear = { juno: { gear: 'b-carve', outfit: 0 } };
+    expect(gearUnlocked('b-carve', 'roxy')).toBe(true);
+    expect(gearUnlocked('b-carve', 'juno')).toBe(false);
+    expect(gearUnlocked('b-pop', 'juno')).toBe(false);
+    // Juno can't ride a board she never earned
+    expect(loadout('juno').gear).toBe('b-plank');
+    // and skis are never a snowboarder's
+    expect(gearUnlocked('s-twin', 'roxy')).toBe(false);
+  });
+});
