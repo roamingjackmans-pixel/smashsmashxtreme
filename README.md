@@ -19,9 +19,11 @@ Everything is original: the riders, the mountains, the music (synthesized live),
 | Boost | Shift | X |
 | Item | E | B |
 | Shove | F | Y |
-| Uber trick | XTREME lit + Shift + a grab, in the air | |
+| Uber trick | XTREME lit + Shift + a grab, in the air | XTREME lit + X + a grab |
+| Pause | Esc | Start |
+| Menus | arrows, Enter, Esc (or the mouse) | stick or d-pad, A pick, B back |
 
-Touch screens get on-screen buttons.
+Pads rumble on wipeouts, hits and hard landings where the browser allows it. Touch screens get on-screen buttons.
 
 ## Modes
 - **World Circuit**: each rider has six events (3 courses x Race and Showoff). Race: top 3 medal. Showoff: points

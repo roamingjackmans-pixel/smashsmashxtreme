@@ -1,11 +1,27 @@
-// Keyboard and gamepad, read into one Input each frame.
-//   Steer / spin: A D or arrows     Tuck / flips: W S or arrows    Jump (hold to crouch): Space
-//   Grabs: J K L I (alone or two at once)    Boost: Shift    Item: E    Shove: F    Pause: Esc
+// Keyboard, gamepad and touch, read into one Input each frame.
+//   Keyboard: steer/spin A D or arrows · tuck/flips W S · jump (hold to crouch) Space · grabs J K L I · boost Shift
+//             item E · shove F · pause Esc
+//   Gamepad (standard layout): stick or d-pad steer/spin and tuck/flip · A jump · LB RB LT RT grabs · X boost
+//             B item · Y shove · Start pause. In menus: stick/d-pad move, A select, B back.
 import { noInput, type Input } from './game/sim';
 
 const down = new Set<string>();
 let pressed = new Set<string>();
+/** true when the last thing touched was a gamepad (the HUD shows pad buttons then) */
+export let usingPad = false;
+const deviceListeners: (() => void)[] = [];
+export function onDevice(f: () => void): void {
+  deviceListeners.push(f);
+}
+function setDevice(pad: boolean): void {
+  if (usingPad === pad) return;
+  usingPad = pad;
+  document.body.classList.toggle('pad', pad);
+  deviceListeners.forEach((f) => f());
+}
+
 window.addEventListener('keydown', (e) => {
+  setDevice(false);
   if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (!down.has(e.code)) pressed.add(e.code);
@@ -13,19 +29,83 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => down.delete(e.code));
 window.addEventListener('blur', () => down.clear());
+window.addEventListener('pointerdown', () => setDevice(false));
 
 export function wasPressed(code: string): boolean {
   return pressed.has(code);
 }
+
+// ------------------------------------------------------------------ gamepad
+
+export const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+let gp: Gamepad | null = null;
+let padNow: boolean[] = [];
+let padPrev: boolean[] = [];
+/** menu directions from the stick, as if they were buttons: held and repeating */
+let stickDir = '';
+let stickHeld = 0;
+let stickFire = '';
+
+/** read the first connected pad; call once at the start of every frame */
+export function pollPad(dt: number): void {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  gp = null;
+  for (const p of pads ?? []) if (p && p.connected !== false) {
+    gp = p;
+    break;
+  }
+  padNow = gp ? gp.buttons.map((b) => b.pressed || b.value > 0.5) : [];
+  if (padNow.some(Boolean)) setDevice(true);
+  // stick as menu directions: one move on tilt, then repeats while held
+  stickFire = '';
+  const ax = gp?.axes[0] ?? 0;
+  const ay = gp?.axes[1] ?? 0;
+  const dir = Math.abs(ax) > 0.6 && Math.abs(ax) > Math.abs(ay) ? (ax > 0 ? 'right' : 'left') : Math.abs(ay) > 0.6 ? (ay > 0 ? 'down' : 'up') : '';
+  if (dir) setDevice(true);
+  if (dir !== stickDir) {
+    stickDir = dir;
+    stickHeld = 0;
+    stickFire = dir;
+  } else if (dir) {
+    stickHeld += dt;
+    if (stickHeld > 0.42) {
+      stickHeld -= 0.13;
+      stickFire = dir;
+    }
+  }
+}
+
 export function endFrame(): void {
   pressed = new Set();
   padPrev = padNow;
 }
 
-let padNow: boolean[] = [];
-let padPrev: boolean[] = [];
 export function padPressed(i: number): boolean {
   return !!padNow[i] && !padPrev[i];
+}
+export function padConnected(): boolean {
+  return !!gp;
+}
+/** a menu direction this frame from the d-pad, the stick or the arrow keys: 'up' | 'down' | 'left' | 'right' | '' */
+export function menuDir(): string {
+  if (padPressed(PAD.UP)) return 'up';
+  if (padPressed(PAD.DOWN)) return 'down';
+  if (padPressed(PAD.LEFT)) return 'left';
+  if (padPressed(PAD.RIGHT)) return 'right';
+  if (stickFire) return stickFire;
+  // arrow keys drive the menus too
+  if (pressed.has('ArrowUp')) return 'up';
+  if (pressed.has('ArrowDown')) return 'down';
+  if (pressed.has('ArrowLeft')) return 'left';
+  if (pressed.has('ArrowRight')) return 'right';
+  return '';
+}
+
+/** a short buzz on pads that can */
+export function rumble(strength: number, ms: number): void {
+  if (!gp || !usingPad) return;
+  const act = (gp as Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }).vibrationActuator;
+  act?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strength), weakMagnitude: Math.min(1, strength * 0.7) })?.catch(() => {});
 }
 
 /** touch controls write here */
@@ -41,24 +121,22 @@ export function readInput(): Input {
   inp.boost = k('ShiftLeft') || k('ShiftRight');
   inp.item = k('KeyE');
   inp.shove = k('KeyF');
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  const gp = pads && [...pads].find((p) => p);
-  padNow = gp ? gp.buttons.map((b) => b.pressed) : [];
   if (gp) {
     const ax = gp.axes[0] ?? 0;
     const ay = gp.axes[1] ?? 0;
-    if (Math.abs(ax) > 0.2) inp.steer = ax;
-    if (Math.abs(ay) > 0.3) inp.up = -ay;
-    const b = (i: number) => !!gp.buttons[i]?.pressed;
-    if (b(14)) inp.steer = -1;
-    if (b(15)) inp.steer = 1;
-    if (b(12)) inp.up = 1;
-    if (b(13)) inp.up = -1;
-    inp.jump ||= b(0);
-    inp.grabs |= (b(4) ? 1 : 0) | (b(5) ? 2 : 0) | (b(6) ? 4 : 0) | (b(7) ? 8 : 0);
-    inp.boost ||= b(2);
-    inp.item ||= b(1);
-    inp.shove ||= b(3);
+    // a small dead zone, then the full range (so a light tilt still carves)
+    if (Math.abs(ax) > 0.18) inp.steer = Math.sign(ax) * Math.min(1, (Math.abs(ax) - 0.18) / 0.7);
+    if (Math.abs(ay) > 0.3) inp.up = -Math.sign(ay) * Math.min(1, (Math.abs(ay) - 0.3) / 0.55);
+    const b = (i: number) => !!padNow[i];
+    if (b(PAD.LEFT)) inp.steer = -1;
+    if (b(PAD.RIGHT)) inp.steer = 1;
+    if (b(PAD.UP)) inp.up = 1;
+    if (b(PAD.DOWN)) inp.up = -1;
+    inp.jump ||= b(PAD.A);
+    inp.grabs |= (b(PAD.LB) ? 1 : 0) | (b(PAD.RB) ? 2 : 0) | (b(PAD.LT) ? 4 : 0) | (b(PAD.RT) ? 8 : 0);
+    inp.boost ||= b(PAD.X);
+    inp.item ||= b(PAD.B);
+    inp.shove ||= b(PAD.Y);
   }
   if (touch.steer) inp.steer = touch.steer;
   if (touch.up) inp.up = touch.up;

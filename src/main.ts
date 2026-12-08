@@ -5,8 +5,9 @@ import { gearById, gearFor, GEAR } from './data/gear';
 import { RIDERS, riderById, STAT_KEYS, STAT_NAMES } from './data/riders';
 import { bookFor } from './data/tricks';
 import { botInput } from './game/bot';
-import { ITEM_INFO, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
-import { endFrame, readInput, touch, wasPressed } from './input';
+import { ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
+import { endFrame, onDevice, PAD, padPressed, pollPad, readInput, rumble, touch, usingPad, wasPressed } from './input';
+import { padNav } from './ui/padnav';
 import { account, forgot, onAccount, resetPassword, restore, signIn, signOut } from './net/api';
 import { interpolateRemote, Online, type Result, type StartMsg } from './net/online';
 import { View } from './render/view';
@@ -156,6 +157,11 @@ function pickRider(next: (id: string) => void, heading: string, back: () => void
     on(d, '[data-r]', (el) => {
       const id = el.dataset.r!;
       if (!riderUnlocked(id)) return;
+      // on a pad, pressing A on the rider already picked rides
+      if (id === sel && usingPad) {
+        (d.querySelector('[data-ride]') as HTMLElement).click();
+        return;
+      }
       sel = id;
       sfx.click();
       draw();
@@ -227,7 +233,7 @@ function circuit(riderId: string): void {
         const best = profile.best[`${riderId}:${c.id}:${e}`];
         const bestTxt = best === undefined ? '' : e === 'race' ? fmtTime(best) : best.toLocaleString();
         const goal = e === 'showoff' ? `<div class="hint" style="font-size:11px">🥉${(c.showoff[0] / 1000).toFixed(0)}k 🥈${(c.showoff[1] / 1000).toFixed(0)}k 🥇${(c.showoff[2] / 1000).toFixed(0)}k</div>` : '';
-        return `<div class="ev"><span class="medal m${m}">${m ? '★' : '·'}</span><div style="flex:1"><b class="x">${e === 'race' ? 'Race' : 'Showoff'}</b>${bestTxt ? `<div class="hint" style="font-size:12px">Best ${bestTxt}</div>` : ''}${goal}</div><button class="smallbtn" data-c="${c.id}" data-e="${e}" ${open ? '' : 'disabled'}>${open ? 'Go' : '🔒'}</button></div>`;
+        return `<div class="ev"><span class="medal m${m}">${m ? '★' : '·'}</span><div style="flex:1"><b class="x">${e === 'race' ? 'Race' : 'Showoff'}</b>${bestTxt ? `<div class="hint" style="font-size:12px">Best ${bestTxt}</div>` : ''}${goal}</div><button class="smallbtn" data-c="${c.id}" data-e="${e}" ${open ? '' : 'disabled'} ${c.id === COURSES[0].id && e === 'race' ? 'data-pad-start' : ''}>${open ? 'Go' : '🔒'}</button></div>`;
       };
       return `<div class="course"><div class="hd" style="background:linear-gradient(160deg, ${hex(c.theme.skyTop)}, ${hex(c.theme.skyBottom)})"><div class="nm">${esc(c.name)}</div><div class="tg">${open ? esc(c.tagline) : `🔒 Opens at ${c.unlock} gold medals`}</div></div>${ev('race')}${ev('showoff')}</div>`;
     }).join('')}</div>
@@ -263,7 +269,7 @@ function quickPick(riderId: string): void {
       <label>Event</label><div class="toggle" id="qe"></div>
       <label>Items and mystery boxes</label><div class="toggle" id="qi"></div>
       <label>Bots</label><div class="toggle" id="qb"></div>
-      <div class="row" style="margin-top:14px"><button class="btn" data-go><span>Drop in ▶</span></button></div>
+      <div class="row" style="margin-top:14px"><button class="btn" data-go data-pad-start><span>Drop in ▶</span></button></div>
     </div>`);
   const draw = () => {
     d.querySelector('#qc')!.innerHTML = COURSES.map((c) => `<button class="${quick.course === c.id ? 'on' : ''}" data-v="${c.id}" ${courseUnlocked(c.id) ? '' : 'disabled'}>${courseUnlocked(c.id) ? '' : '🔒 '}${esc(c.name)}</button>`).join('');
@@ -309,7 +315,8 @@ function howTo(): void {
       <b class="x">Rails</b><br>Jump next to a rail or drop onto one to grind. Space to hop off (spin off it for a bonus).<br><br>
       <b class="x">XTREME</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six: unlimited boost, and Uber tricks: in the air hold Shift and tap a grab button. Ubers take time, so do them on big air. Wipe out and you lose XTREME.<br><br>
       <b class="x">Items</b><br>Smash the ? boxes: ❄️ snowballs, 🧊 ice patch, ⛄ avalanche, 🦍 yeti (jumps the leader), 🚀 rocket, 🫧 bubble shield, 🌨️ blizzard. The further back you are, the better your luck.<br><br>
-      <b class="x">Medals</b><br>Golds unlock riders, courses, boards and skis. Each rider's outfits unlock with their own golds and their Trick Book. Gamepads work too.
+      <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A jump (hold to crouch) · LB RB LT RT grabs · X boost · B item · Y shove · Start pause · Uber: XTREME lit, hold X and press a grab in the air. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
+      <b class="x">Medals</b><br>Golds unlock riders, courses, boards and skis. Each rider's outfits unlock with their own golds and their Trick Book.
     </div>`);
   on(d, '[data-back]', title);
 }
@@ -463,7 +470,7 @@ function lobby(): void {
         <div class="row"><button class="smallbtn alt" data-rider>Change rider</button><button class="smallbtn alt" data-copy>Copy invite link</button></div></div>
       <div class="panel" id="cfg"></div>
     </div>
-    <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-start><span>Start ▶</span></button>' : ''}<button class="btn ghost" data-leave><span>Leave</span></button></div>
+    <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-start data-pad-start><span>Start ▶</span></button>' : ''}<button class="btn ghost" data-leave><span>Leave</span></button></div>
     <div class="err" id="er"></div>`);
   const draw = () => {
     if (screenEl !== d) return;
@@ -609,6 +616,7 @@ function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, course
   view.load(sim, me, kind === 'online' || sim.riders.length > 1);
   race = { sim, me, kind, riderId, courseId, event, paused: false, endAt: 0, ended: false, lastCount: 4, newBook: new Set() };
   hud.setup(sim, me, isTouch);
+  hud.hints(usingPad);
   hud.show(true);
   playMusic(COURSES.findIndex((c) => c.id === courseId));
   if (isTouch) buildTouch();
@@ -630,6 +638,7 @@ function handleEvent(e: SimEvent): void {
       if (!mine) return;
       hud.trick(e.name, e.pts, e.uber, e.chain);
       if (e.uber) {
+        rumble(0.5, 250);
         sfx.uber();
         hud.flash();
         view.kick(0.5);
@@ -646,6 +655,7 @@ function handleEvent(e: SimEvent): void {
       break;
     case 'crash':
       if (mine) {
+        rumble(0.9, 380);
         sfx.crash();
         hud.bad('WIPEOUT!');
         view.kick(0.7);
@@ -653,6 +663,7 @@ function handleEvent(e: SimEvent): void {
       break;
     case 'land':
       if (mine) {
+        if (e.hard > 0.3) rumble(e.hard * 0.6, 90);
         sfx.land(e.hard);
         view.kick(e.hard * 0.35);
       }
@@ -668,6 +679,7 @@ function handleEvent(e: SimEvent): void {
       break;
     case 'xtreme':
       if (mine) {
+        rumble(0.4, 400);
         sfx.xtreme();
         hud.big('XTREME!', true, 1300);
         say('X treme!', true);
@@ -696,6 +708,7 @@ function handleEvent(e: SimEvent): void {
       if (mine) {
         if (e.blocked) sfx.shield();
         else {
+          rumble(1, 300);
           sfx.hit();
           view.kick(0.8);
           hud.bad(e.by === 'yeti' ? 'YETI SMASH!' : e.by === 'shove' ? 'SHOVED!' : e.by === 'hazard' ? 'OUCH!' : 'HIT!');
@@ -779,7 +792,7 @@ function finishSingle(): void {
     ${newBest ? `<div class="unlock">⏱️ New personal best!</div>` : ''}
     ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in ${esc(me.rider.name.split(' ')[0])}'s Trick Book (${bookPct(R.riderId)}%)</div>` : ''}
     ${unlocks.map((u) => `<div class="unlock">🔓 ${esc(u)}</div>`).join('')}
-    <div class="row" style="margin-top:12px"><button class="btn" data-again><span>Again</span></button><button class="btn ghost" data-next><span>${R.kind === 'career' ? 'Circuit' : 'Menu'}</span></button></div></div>`);
+    <div class="row" style="margin-top:12px"><button class="btn" data-again data-pad-start><span>Again</span></button><button class="btn ghost" data-next><span>${R.kind === 'career' ? 'Circuit' : 'Menu'}</span></button></div></div>`);
   if (medal === 3) say('Gold medal!', true);
   hud.show(false);
   touchEl?.remove();
@@ -897,9 +910,12 @@ function frame(now: number): void {
   last = now;
   const dt = Math.min(0.1, raw);
   view.adapt(raw * 1000);
+  pollPad(dt);
   const R = race;
+  // menus (and the pause / results screens over a run) by pad or arrow keys
+  if (screenEl) padNav(ui, !R);
   if (R) {
-    if ((wasPressed('Escape') || wasPressed('KeyP')) && !R.ended) {
+    if ((wasPressed('Escape') || wasPressed('KeyP') || padPressed(PAD.START)) && !R.ended) {
       if (screenEl && R.paused) {
         R.paused = false;
         closeScreen();
@@ -920,7 +936,7 @@ function frame(now: number): void {
           if (r.idx === R.me && autopilot) {
             r.skill = 0.95;
             inputs.set(r.idx, botInput(sim, r, STEP));
-          } else inputs.set(r.idx, r.idx === R.me ? (screenEl && !R.ended ? { ...mine, steer: 0, jump: false } : mine) : botInput(sim, r, STEP));
+          } else inputs.set(r.idx, r.idx === R.me ? (screenEl && !R.ended ? noInput() : mine) : botInput(sim, r, STEP));
         }
         sim.step(STEP, inputs);
         for (const e of sim.events) handleEvent(e);
@@ -982,6 +998,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && race && race.kind !== 'online' && !race.paused && !race.ended && !screenEl) pause();
 });
 window.addEventListener('keydown', () => audioInit(), { once: true });
+onDevice(() => hud.hints(usingPad));
 title();
 void restore().then(() => {
   drawTopRight();

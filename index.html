@@ -22,6 +22,9 @@
       #ui > * { pointer-events: auto; }
       .hidden { display: none !important; }
       .x { font-family: var(--font); font-style: italic; text-transform: uppercase; letter-spacing: 0.02em; }
+      .padfocus { outline: 4px solid var(--yellow) !important; outline-offset: 3px; box-shadow: 0 0 22px rgba(255,225,77,0.65) !important; z-index: 2; position: relative; }
+      .btn.padfocus { transform: skewX(-10deg) translateX(10px) scale(1.03); filter: brightness(1.15); }
+      body.pad #ui { cursor: none; }
       button { font-family: var(--font); font-style: italic; text-transform: uppercase; cursor: pointer; border: 0; color: #fff; }
 
       /* ---------- menus */

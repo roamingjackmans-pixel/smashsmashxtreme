@@ -173,6 +173,13 @@ export class Hud {
       this.flashEl.style.opacity = '0';
     });
   }
+  /** the controls line at the bottom: keyboard or gamepad */
+  hints(pad: boolean): void {
+    const k = this.el.querySelector('.keys') as HTMLElement;
+    k.textContent = pad
+      ? 'Steer/spin: stick · Tuck/flip: stick up/down · Jump A (hold) · Grabs LB RB LT RT · Boost X · Item B · Shove Y · Uber: XTREME + X + grab · Start pause'
+      : 'Steer/spin A D · Tuck/flip W S · Jump Space (hold) · Grabs J K L I · Boost Shift · Item E · Shove F · Uber: XTREME + Shift + grab · Esc pause';
+  }
   show(on: boolean): void {
     this.el.style.display = on ? '' : 'none';
   }
