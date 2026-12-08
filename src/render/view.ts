@@ -668,6 +668,12 @@ export class View {
     const k = Math.min(1, dt * 6);
     const back = 5.6 + Math.min(3, r.v * 0.06);
     const targetS = r.s - back;
+    // a jump of the rider far along the course (back to the top in a showoff): cut, don't sweep
+    if (Math.abs(targetS - this.camS) > 60) {
+      this.camS = targetS;
+      this.camX = r.x;
+      this.camY = T.groundY(targetS, r.x) + 2.5;
+    }
     this.camS += (targetS - this.camS) * Math.min(1, dt * 10);
     // straight behind the rider (so the camera never ends up inside a ridge between two trails)
     this.camX += (r.x - this.camX) * Math.min(1, dt * 8);

@@ -1125,6 +1125,9 @@ function handleEvent(e: SimEvent): void {
         lastPad = performance.now();
       }
       break;
+    case 'lap':
+      if (mine) hud.big('Back to the top!', true, 1400);
+      break;
     case 'slip':
       if (mine) {
         hud.big('Lost your balance!', false, 1200);

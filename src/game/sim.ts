@@ -215,6 +215,7 @@ export type SimEvent =
   | { t: 'finish'; r: number; place: number }
   | { t: 'bump'; r: number }
   | { t: 'slip'; r: number }
+  | { t: 'lap'; r: number }
   | { t: 'uberStart'; r: number; name: string }
   | { t: 'boom'; r: number; s: number; x: number; y: number };
 
@@ -665,7 +666,7 @@ export class Sim {
       }
     }
     // finish
-    if (r.s >= T.length && !this.proxying) this.finish(r);
+    if (r.s >= T.length && !this.proxying) this.reachBottom(r);
   }
 
   private rideGround(r: RState, inp: Input, dt: number, vmax: number, cap: number, boostAcc: number, w: number): void {
@@ -1452,7 +1453,7 @@ export class Sim {
     r.grounded = true;
     // whoever simulates the victim decides (online, each game flattens its own riders as it sees the yeti)
     for (const o of this.riders) if (o !== r && o.local && !o.finished && o.crash <= 0 && Math.abs(o.s - r.s) < 4 && Math.abs(o.x - r.x) < 3.5) this.applyHit(o, 'rampage', r);
-    if (r.s >= T.length && !this.proxying) this.finish(r);
+    if (r.s >= T.length && !this.proxying) this.reachBottom(r);
   }
 
   blizzard(o: RState): void {
@@ -1656,6 +1657,32 @@ export class Sim {
     });
     if (this.event === 'showoff') order.sort((a, b) => b.score - a.score);
     order.forEach((r, i) => (r.place = i + 1));
+  }
+
+  /** the bottom of the course: the finish in a race; in a showoff the clock is what ends it, so back to the top you go
+   * (your points and all) to keep tricking until time is up */
+  reachBottom(r: RState): void {
+    if (this.event !== 'showoff') {
+      this.finish(r);
+      return;
+    }
+    const T = this.track;
+    r.s = 30;
+    r.x = 0;
+    r.y = T.groundY(r.s, 0);
+    r.v = Math.min(r.v, 24);
+    r.vy = 0;
+    r.head = 0;
+    r.grounded = true;
+    r.grind = -1;
+    r.crash = 0;
+    r.spin = r.flip = r.spinV = r.flipV = 0;
+    r.grab = 0;
+    r.uber = -1;
+    r.uberRuns = [];
+    r.airT = 0;
+    r.charge = 0;
+    this.emit({ t: 'lap', r: r.idx });
   }
 
   finish(r: RState): void {

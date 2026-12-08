@@ -647,7 +647,44 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     group.add(g);
   };
   gate(18, 'SMASH SMASH XTREME', theme.accent);
-  gate(T.length, 'FINISH', 0x111111);
+  // the bottom: the finish in a race; in a showoff it takes you back to the top
+  const show = T.event === 'showoff';
+  gate(T.length, show ? 'BACK TO THE TOP' : 'FINISH', show ? theme.accent : 0x111111);
+  // and a chequered line across the snow, so it can't be missed (even flying over the banner)
+  {
+    const cv = document.createElement('canvas');
+    cv.width = 128;
+    cv.height = 16;
+    const g = cv.getContext('2d')!;
+    for (let i = 0; i < 16; i++)
+      for (let j = 0; j < 2; j++) {
+        g.fillStyle = (i + j) % 2 ? '#111111' : '#ffffff';
+        g.fillRect(i * 8, j * 8, 8, 8);
+      }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const w = T.wAt(T.length) + 1;
+    tex.repeat.set(Math.round((2 * w) / 6), 1);
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    const NX = 24;
+    for (let j = 0; j <= NX; j++) {
+      const x = -w + (j / NX) * 2 * w;
+      for (const [k, s] of [T.length - 1.2, T.length + 1.2].entries()) {
+        T.world(s, x, T.groundY(s, x) + 0.06, tmp);
+        pos.push(tmp.x, tmp.y, tmp.z);
+        uv.push(j / NX, k);
+      }
+    }
+    for (let j = 0; j < NX; j++) idx.push(j * 2, j * 2 + 2, j * 2 + 1, j * 2 + 1, j * 2 + 2, j * 2 + 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })));
+  }
   const sponsors = theme.sponsors ?? ['FROSTBYTE COLA', 'YETI ENERGY', 'POWDER HOUND', 'BIG AIR', 'NO BRAKES', 'SMASH IT', 'GNARCADE', 'XTREME!'];
   for (let s = 160, k = 0; s < T.length - 60; s += 170 + R() * 90, k++) {
     const side = k % 2 ? 1 : -1;
