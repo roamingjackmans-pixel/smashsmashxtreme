@@ -5,6 +5,9 @@ import type { Course, EventKind } from '../data/courses';
 import { withGear } from '../data/gear';
 import { riderById, UBER_BITS, type Rider, type Stats } from '../data/riders';
 import { GRAB_NAMES, GRAB_POINTS, resolveGrab, spinPoints, XTREME } from '../data/tricks';
+
+/** seconds XTREME lasts after your last trick */
+export const XTREME_HOLD = 15;
 import type { Looks } from '../data/cosmetics';
 import { Track, rng, WALL } from './track';
 
@@ -108,6 +111,8 @@ export interface RState {
   letters: number;
   letterPts: number;
   xtreme: boolean;
+  /** seconds of XTREME left: every landed trick or grind fills it back up, riding along drains it */
+  xtremeT: number;
   item: ItemKind | null;
   ammo: number;
   roll: number;
@@ -170,6 +175,7 @@ export type SimEvent =
   | { t: 'rail'; r: number }
   | { t: 'letter'; r: number; n: number }
   | { t: 'xtreme'; r: number }
+  | { t: 'xtremeOff'; r: number }
   | { t: 'boxpick'; r: number }
   | { t: 'item'; r: number; item: ItemKind }
   | { t: 'fire'; r: number; item: ItemKind; proj?: Proj[]; target?: number }
@@ -315,6 +321,7 @@ export class Sim {
         letters: 0,
         letterPts: 0,
         xtreme: false,
+        xtremeT: 0,
         item: null,
         ammo: 0,
         roll: 0,
@@ -411,6 +418,17 @@ export class Sim {
     }
     const w = T.wAt(r.s);
     for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd', 'rampage', 'moon', 'magnet'] as const) r[k] = Math.max(0, r[k] - dt);
+    // XTREME only lasts while you keep tricking. The clock runs everywhere but on a rail, and it only goes out on the
+    // snow, so a trick still in the air at zero lands in time to fill it back up
+    if (r.xtreme) {
+      if (r.grind < 0) r.xtremeT = Math.max(0, r.xtremeT - dt);
+      if (r.xtremeT <= 0 && r.grounded && r.grind < 0) {
+        r.xtreme = false;
+        r.letters = 0;
+        r.letterPts = 0;
+        this.emit({ t: 'xtremeOff', r: r.idx });
+      }
+    }
     if (r.rampage > 0) {
       this.rampageStep(r, dt);
       return;
@@ -471,9 +489,7 @@ export class Sim {
     const lim = w + WALL;
     if (Math.abs(r.x) > lim) {
       r.x = Math.sign(r.x) * lim;
-      if (Math.sign(r.head) === Math.sign(r.x)) r.head = -r.head * 0.35;
-      r.v *= 0.93;
-      if (r.grounded) this.emit({ t: 'bump', r: r.idx });
+      this.glance(r, -Math.sign(r.x));
     }
 
     // the ridge between two trails is a wall too: ride up its foot and you're turned back into your trail
@@ -483,9 +499,7 @@ export class Sim {
       const lim2 = rg.I * 0.72;
       if (Math.abs(d) < lim2 && r.y < T.baseY(r.s, r.x) + 1.5) {
         r.x = rg.c + Math.sign(d || 1) * lim2;
-        if (Math.sign(r.head) === -Math.sign(d || 1)) r.head = -r.head * 0.35;
-        r.v *= 0.94;
-        if (r.grounded) this.emit({ t: 'bump', r: r.idx });
+        this.glance(r, Math.sign(d || 1));
       }
     }
 
@@ -775,6 +789,16 @@ export class Sim {
     void w;
   }
 
+  /** brushing a wall or the ridge between trails: you glance off it. Only the part of your speed going into the wall
+   * is lost (a head-on hit costs at most a fifth), and sliding along it costs nothing, so a wall never stops you. */
+  private glance(r: RState, away: number): void {
+    if (Math.sign(r.head) !== -away) return;
+    const into = Math.abs(r.head);
+    r.v *= Math.max(0.8, Math.cos(into));
+    r.head = away * into * 0.3;
+    if (r.grounded && into > 0.12) this.emit({ t: 'bump', r: r.idx });
+  }
+
   /** onto a rail: ride onto its low start, jump next to it, or come down on it. A rail never knocks you over: if you
    * would not land cleanly (mid-spin, mid-Uber) you just pass by it. */
   /** a stick flick: finish the rotation if a clean landing is within a quarter turn that way, else add a quarter turn */
@@ -954,6 +978,7 @@ export class Sim {
     const mult = 1 + Math.min(chain, 8) * 0.25;
     const pts = Math.round(base * variety * mult);
     r.score += pts;
+    if (r.xtreme) r.xtremeT = XTREME_HOLD;
     r.boost = Math.min(1, r.boost + pts * 0.00011 * (0.6 + r.stats.boost * 0.07));
     this.addLetterPts(r, pts);
     this.emit({ t: 'trick', r: r.idx, name, pts, uber, chain, book });
@@ -968,6 +993,7 @@ export class Sim {
       this.emit({ t: 'letter', r: r.idx, n: r.letters });
       if (r.letters >= XTREME.length) {
         r.xtreme = true;
+        r.xtremeT = XTREME_HOLD;
         r.boost = 1;
         this.emit({ t: 'xtreme', r: r.idx });
       }

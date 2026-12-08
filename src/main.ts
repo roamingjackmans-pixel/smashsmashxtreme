@@ -997,6 +997,9 @@ function handleEvent(e: SimEvent): void {
     case 'letter':
       if (mine) sfx.letter(e.n);
       break;
+    case 'xtremeOff':
+      if (mine) hud.big('XTREME faded', false, 1100);
+      break;
     case 'xtreme':
       if (mine) {
         rumble(0.4, 400);

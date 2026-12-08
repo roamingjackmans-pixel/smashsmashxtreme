@@ -1,5 +1,5 @@
 // The race HUD: place, clock, score, boost meter with the XTREME letters, item slot, course progress, trick callouts.
-import { ITEM_INFO, type Sim } from '../game/sim';
+import { ITEM_INFO, XTREME_HOLD, type Sim } from '../game/sim';
 import { XTREME } from '../data/tricks';
 
 const ord = (n: number) => `${n}<sup>${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}</sup>`;
@@ -102,7 +102,9 @@ export class Hud {
       this.last.letters = r.letters;
       this.last.x = r.xtreme;
     }
-    this.meterFill.style.width = `${(r.xtreme ? 1 : r.boost) * 100}%`;
+    // lit, the bar is XTREME's clock: it runs down unless you keep landing tricks, and blinks near the end
+    this.meterFill.style.width = `${(r.xtreme ? Math.max(0, r.xtremeT) / XTREME_HOLD : r.boost) * 100}%`;
+    this.meter.classList.toggle('low', r.xtreme && r.xtremeT < 4);
     const it = r.roll > 0 ? 'roll' : r.item ?? '';
     if (it !== this.last.item) {
       this.last.item = it;

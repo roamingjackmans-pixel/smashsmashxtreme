@@ -127,6 +127,8 @@
       @keyframes rainbow { 0% { filter: hue-rotate(0deg); } 100% { filter: hue-rotate(360deg); } }
       #hud .meter { height: 20px; background: rgba(0,0,0,0.5); transform: skewX(-20deg); border: 2px solid rgba(255,255,255,0.4); overflow: hidden; }
       #hud .meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--cyan), #7b2ff7, var(--pink)); }
+      #hud .meter.x.low { animation: blink 0.25s steps(2) infinite; }
+      @keyframes blink { 50% { opacity: 0.35; } }
       #hud .meter.x i { background: linear-gradient(90deg, #ff0, #f0f, #0ff, #ff0); background-size: 200% 100%; animation: slide 0.5s linear infinite; }
       @keyframes slide { to { background-position: 200% 0; } }
       #hud .item { position: absolute; right: 24px; bottom: 24px; width: 96px; height: 96px; border-radius: 18px; background: rgba(0,0,0,0.5); border: 3px solid rgba(255,255,255,0.5); display: grid; place-items: center; font-size: 54px; font-style: normal; }

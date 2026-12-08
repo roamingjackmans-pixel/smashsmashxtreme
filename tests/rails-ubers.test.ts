@@ -65,6 +65,7 @@ describe('Ubers with XTREME lit', () => {
           r.y += 60;
           r.vy = 0;
           r.xtreme = true;
+          r.xtremeT = 15;
           press(step, bits);
           expect(r.uber, 'slot ' + slot).toBe(slot);
         });
@@ -87,6 +88,7 @@ describe('Ubers land', () => {
     r.y = T.groundY(r.s, r.x);
     r.v = 24;
     r.xtreme = true;
+    r.xtremeT = 15;
     for (let n = 0; r.grounded && n < 300; n++) step({ jump: r.s > rp.s0 - 12 });
     step({}, 2);
     step({ boost: true, grabs: UBER_BITS[slot] }, 8);
