@@ -32,10 +32,10 @@ export interface Outfit {
  * Every rider has six Ubers, in button order: X + L1, R1, L2, R2, then the long two, L1+L2 and R1+R2 (UBER_BUTTONS).
  * In all of them the board or skis come off the feet for something daft, and must be back on before the landing.
  */
-export type UberAnim = 'boardSpin' | 'helicopter' | 'superman' | 'guitar' | 'splits' | 'moonwalk' | 'handstand' | 'cannonball' | 'tornado' | 'surfer';
-export const UBER_BUTTONS = ['L1', 'R1', 'L2', 'R2', 'L1+L2', 'R1+R2'];
+export type UberAnim = 'boardSpin' | 'helicopter' | 'superman' | 'guitar' | 'splits' | 'moonwalk' | 'handstand' | 'cannonball' | 'tornado' | 'surfer' | 'mayhem';
+export const UBER_BUTTONS = ['L1', 'R1', 'L2', 'R2', 'L1+L2', 'R1+R2', 'L2+R2'];
 /** grab bits for each Uber slot (see data/tricks.ts) */
-export const UBER_BITS = [1, 2, 4, 8, 5, 10];
+export const UBER_BITS = [1, 2, 4, 8, 5, 10, 12];
 export interface Uber {
   name: string;
   /** which animation it uses (render/riderModel.ts) */
@@ -349,5 +349,13 @@ export const RIDERS: Rider[] = [
     ],
   },
 ];
+
+/**
+ * Everyone's seventh Uber, on X + L2 + R2: the really crazy one. Snowboarders do the Cosmic Meltdown and skiers the
+ * Polar Vortex: tumbling on every axis at once, the gear whirling round in a figure of eight, arms windmilling, legs
+ * scissoring. The longest and biggest-scoring Uber there is.
+ */
+for (const r of RIDERS)
+  r.ubers.push(r.discipline === 'board' ? { name: 'Cosmic Meltdown', anim: 'mayhem', points: 12000, time: 2.5 } : { name: 'Polar Vortex', anim: 'mayhem', points: 12000, time: 2.5 });
 
 export const riderById = (id: string): Rider => RIDERS.find((r) => r.id === id) ?? RIDERS[0];

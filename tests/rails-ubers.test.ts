@@ -155,7 +155,7 @@ describe('Ubers with XTREME lit', () => {
   };
   for (const [name, press] of Object.entries(orders))
     for (const rider of ['mach', 'roxy'])
-      it(`all six fire, ${name} (${rider})`, () => {
+      it(`all seven fire, ${name} (${rider})`, () => {
         UBER_BITS.forEach((bits, slot) => {
           const { r, step } = one(rider);
           step({}, 10);
@@ -203,7 +203,7 @@ describe('Ubers land', () => {
   };
   for (const rd of RIDERS)
     it(rd.name, () => {
-      for (let slot = 0; slot < 6; slot++) {
+      for (let slot = 0; slot < UBER_BITS.length; slot++) {
         const built = offRamp(rd.id, slot, true);
         expect(built.fired, 'slot ' + slot).toBe(true);
         expect(built.crashed, 'built-up, slot ' + slot).toBe(false);

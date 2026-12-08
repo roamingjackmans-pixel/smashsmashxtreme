@@ -834,10 +834,10 @@ export class Sim {
       r.uberBits |= inp.grabs & 15;
       r.uberWait -= dt;
       if (r.uberWait < 0) {
-        // X + L1, R1, L2, R2, L1+L2 or R1+R2 (L1+R1 and L2+R2 stay grabs); every button pressed in that moment counts
+        // X + L1, R1, L2, R2, L1+L2, R1+R2 or L2+R2 (L1+R1 stays a grab); every button pressed in that moment counts
         const b = r.uberBits;
         const slot = (b & 5) === 5 && !(b & 10) ? 4 : (b & 10) === 10 && !(b & 5) ? 5 : UBER_BITS.indexOf(b);
-        if (slot >= 0 && slot < 6 && r.rider.ubers[slot]) {
+        if (slot >= 0 && slot < UBER_BITS.length && r.rider.ubers[slot]) {
           r.uber = slot;
           r.uberT = 0;
           r.uberUsed = true;

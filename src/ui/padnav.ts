@@ -1,6 +1,6 @@
 // Menus by gamepad (and arrow keys / Enter while a pad is in use): the stick or d-pad moves a highlight to the nearest
 // thing in that direction, A presses it, B goes back. Works on whatever screen is on top (a pop-up over a menu wins).
-import { menuDir, padPressed, PAD, usingPad, wasPressed } from '../input';
+import { menuDir, padPressed, PAD, rightStick, usingPad, wasPressed } from '../input';
 
 const CLICKABLE = 'button:not(:disabled), [data-r], [data-acct], input[type=range]';
 let focused: HTMLElement | null = null;
@@ -112,6 +112,18 @@ function move(list: HTMLElement[], dir: string): void {
   if (best) setFocus(best);
 }
 
+/** what the right stick (or Page Up / Page Down) scrolls: the scrolling box around the highlight, else the screen, else
+ * the biggest scrolling box on it */
+function scrollTarget(top: HTMLElement): HTMLElement | null {
+  const scrolls = (e: HTMLElement) => e.scrollHeight > e.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(e).overflowY);
+  for (let e: HTMLElement | null = focused; e && e !== top.parentElement; e = e.parentElement) if (scrolls(e)) return e;
+  if (scrolls(top)) return top;
+  let best: HTMLElement | null = null;
+  for (const e of top.querySelectorAll<HTMLElement>('*')) if (scrolls(e) && (!best || e.scrollHeight > best.scrollHeight)) best = e;
+  return best;
+}
+let lastScroll = 0;
+
 /** B / Back: the screen's own back or cancel button, if it has one */
 function back(top: HTMLElement): void {
   const b = top.querySelector<HTMLElement>('[data-back], [data-x], [data-res], [data-next]');
@@ -133,6 +145,19 @@ export function padNav(ui: HTMLElement, escBack: boolean): boolean {
     focused = null;
     focusKey = '';
     focusRect = null;
+  }
+  // the right stick scrolls a long screen (the results, a long list); Page Up / Page Down too
+  const now = performance.now();
+  const sdt = Math.min(0.05, (now - lastScroll) / 1000);
+  lastScroll = now;
+  const rs = rightStick();
+  const page = wasPressed('PageDown') ? 1 : wasPressed('PageUp') ? -1 : 0;
+  if (rs.x || rs.y || page) {
+    const el = scrollTarget(top);
+    if (el) {
+      if (page) el.scrollBy({ top: page * el.clientHeight * 0.8, behavior: 'smooth' });
+      else el.scrollBy(rs.x * 1400 * sdt, rs.y * 1400 * sdt);
+    }
   }
   const list = candidates(ui);
   if (!list.length) return false;

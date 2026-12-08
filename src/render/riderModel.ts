@@ -1004,6 +1004,23 @@ export class RiderModel {
         gp.set(0, -0.3 * s, 0.6 * s);
         E1.set(0, 0, 0);
         break;
+      case 'mayhem': {
+        // everything at once: tumbling end over end while spinning like a top, the gear whirling round in a figure of
+        // eight, arms windmilling, legs scissoring, head banging
+        sp.rotation.x += turn(t * Math.PI * 4);
+        sp.rotation.y += turn(t * Math.PI * 6);
+        sp.rotation.z += Math.sin(t * 9) * 0.6 * s;
+        const w = now * 16;
+        this.armL.rotation.set(Math.sin(w) * 2.6 * s, 0, -0.6 - Math.cos(w) * 0.6 * s);
+        this.armR.rotation.set(-Math.sin(w) * 2.6 * s, 0, 0.6 + Math.cos(w) * 0.6 * s);
+        legs(Math.sin(now * 12) * 1.3 * s - 0.2, -Math.sin(now * 12) * 1.3 * s - 0.2);
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.4 + Math.abs(Math.sin(now * 12)) * 1.2 * s;
+        this.head.rotation.x = Math.sin(now * 10) * 0.45 * s;
+        const a = t * Math.PI * 5;
+        gp.set(Math.sin(a) * 1.7 * s, (0.9 + Math.sin(a * 2) * 0.9) * s, Math.cos(a) * 0.6 * s);
+        E1.set(a * 2, a * 3, a);
+        break;
+      }
     }
     // gear transform in the spinning/flipping rider's space -> the spinner as the Uber has moved it
     sp.updateMatrix();

@@ -101,6 +101,11 @@ export function endFrame(): void {
 export function padPressed(i: number): boolean {
   return !!padNow[i] && !padPrev[i];
 }
+/** the right stick (x right, y down), with a small dead zone: menus scroll with it */
+export function rightStick(): { x: number; y: number } {
+  const dz = (v: number) => (Math.abs(v) < 0.2 ? 0 : (v - Math.sign(v) * 0.2) / 0.8);
+  return { x: dz(gp?.axes[2] ?? 0), y: dz(gp?.axes[3] ?? 0) };
+}
 export function padConnected(): boolean {
   return !!gp;
 }
