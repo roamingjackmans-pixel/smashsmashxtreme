@@ -643,10 +643,16 @@ export class RiderModel {
     this.armR.rotation.set(C.aRx, C.aRy, C.aRz);
     this.foreL.rotation.set(C.fL, 0, 0);
     this.foreR.rotation.set(C.fR, 0, 0);
-    this.thighL.rotation.set(C.tLx, 0, C.tLz);
-    this.thighR.rotation.set(C.tRx, 0, C.tRz);
+    // a skier crosses or splays the skis by turning the whole leg, so boot and ski always turn together
+    this.thighL.rotation.set(C.tLx, ski ? C.skL : 0, C.tLz);
+    this.thighR.rotation.set(C.tRx, ski ? C.skR : 0, C.tRz);
     this.shinL.rotation.set(C.sL, 0, 0);
     this.shinR.rotation.set(C.sR, 0, 0);
+    // the ankle: on the snow it keeps the boots flat however bent the knees are; in the air it relaxes, so the boots
+    // (and a skier's skis, which never leave the soles) follow the legs into the grab
+    const ank = (a: number) => Math.max(-1.6, Math.min(1.6, -a * (air ? 0.78 : 1)));
+    this.footL.rotation.set(ank(C.tLx + C.sL), 0, 0);
+    this.footR.rotation.set(ank(C.tRx + C.sR), 0, 0);
     this.torso.rotation.set(C.toX, C.toY, C.toZ, 'YXZ');
     this.head.rotation.set(C.hX - C.toX * 0.6, C.hY - C.toY * 0.5, C.hZ - C.toZ * 0.7, 'YXZ');
     for (const pl of this.poles) pl.rotation.set(0.9 + c * 0.4, 0, 0);
@@ -688,17 +694,18 @@ export class RiderModel {
     this.spinner.worldToLocal(V2);
     const B = this.boardG;
     if (this.ski) {
+      // each ski is locked to its boot: under the sole, parallel to it, pointing the way the boot points
       B.position.set(0, 0, 0);
       B.rotation.set(0, 0, 0);
-      const neutral = c * 1.45 * 0.42;
-      const pitchL = C.tLx + C.sL - neutral;
-      const pitchR = C.tRx + C.sR - neutral;
+      this.spinner.getWorldQuaternion(Q2).invert();
       this.skiL.position.copy(V1);
       this.skiR.position.copy(V2);
-      // the ski follows the boot, softened (an ankle), never pointing straight up or down
-      const clampP = (x: number) => Math.max(-0.75, Math.min(0.75, -x * 0.55));
-      this.skiL.rotation.set(clampP(pitchL), C.skL, 0, 'YXZ');
-      this.skiR.rotation.set(clampP(pitchR), C.skR, 0, 'YXZ');
+      this.footL.getWorldQuaternion(Q1);
+      this.skiL.quaternion.copy(Q2).multiply(Q1);
+      this.footR.getWorldQuaternion(Q1);
+      this.skiR.quaternion.copy(Q2).multiply(Q1);
+      void C;
+      void c;
       return;
     }
     // the board runs from the rear boot to the front boot
