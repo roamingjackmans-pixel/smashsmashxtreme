@@ -987,14 +987,15 @@ export class Sim {
     }
     // balance: you keep tipping one way or the other (a wobble, and the further over the faster you go), more so the
     // longer you grind; steer against it to stay up. Stability makes it easier; crouched to jump off you are steadier
-    // (and the stick is winding your trick, not balancing).
+    // (the stick still balances you, and winds your trick too).
     const g = r.grindT;
     const steady = crouching ? 0.4 : 1;
     const tip = (7.0 - STAT(r.stats, 'stability') * 0.45) * (1 + Math.min(1, g / 6) * 0.5) * steady;
     // the wobble starts out pushing the way you came on tipping, and changes its mind every second or so
     const ph = r.grind * 1.3 + r.idx * 1.9;
     const wobble = (Math.cos(g * 2.3) * Math.sign(Math.sin(ph) || 1) * 1.1 + Math.sin(g * 5.3 + ph) * 0.55) * steady;
-    r.balV += (r.bal * tip + wobble + (crouching ? 0 : inp.steer * 6.5)) * dt;
+    // the stick balances you crouched too (a bit more gently, as it is also winding your trick)
+    r.balV += (r.bal * tip + wobble + inp.steer * (crouching ? 4 : 6.5)) * dt;
     r.balV *= Math.exp(-0.9 * dt);
     r.bal += r.balV * dt;
     r.lean = r.bal * 0.9 + Math.sin(this.t * 9) * 0.06;

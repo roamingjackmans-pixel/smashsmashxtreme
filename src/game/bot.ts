@@ -97,10 +97,12 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
         b.spinDir = R() < 0.5 ? -1 : 1;
         b.flipDir = R() < 0.3 + sk * 0.3 ? (R() < 0.6 ? -1 : 1) : 0;
       }
+      // (on a rail the stick also balances: wind a little less and keep correcting)
+      const bal = r.grind >= 0 ? Math.max(-1, Math.min(1, -(r.bal * 1.6 + r.balV * 0.4))) : 0;
       if (b.flipDir) {
         inp.up = b.flipDir;
-        inp.steer = 0;
-      } else inp.steer = b.spinDir;
+        inp.steer = bal;
+      } else inp.steer = r.grind >= 0 ? Math.max(-1, Math.min(1, b.spinDir * 0.65 + bal * 0.6)) : b.spinDir;
     } else if (r.charge <= 0) b.plan = 0;
   } else {
     // in the air: how long until we land?

@@ -236,6 +236,19 @@ describe('balance on rails', () => {
     expect(r.tally.slips).toBe(1);
     expect(r.grounded).toBe(true);
   });
+  it('crouched on a rail, the stick still balances you: push left and the balance goes left', () => {
+    for (const dir of [-1, 1]) {
+      const { r, step } = longRail();
+      r.bal = 0;
+      r.balV = 0;
+      step({ jump: true, steer: 0 }, 2);
+      const b0 = r.bal;
+      step({ jump: true, steer: dir }, 12);
+      expect(r.grind).toBeGreaterThanOrEqual(0);
+      expect(r.charge).toBeGreaterThan(0.2);
+      expect((r.bal - b0) * dir).toBeGreaterThan(0.04);
+    }
+  });
   it('steer against the tip and you ride the whole rail', () => {
     const { r, step, sim } = longRail();
     let slipped = false;
@@ -249,6 +262,31 @@ describe('balance on rails', () => {
 });
 
 describe('spins and flips carry on through an Uber', () => {
+  it('a double back flip with an Uber in the middle of it lands as a double back flip', () => {
+    const { r, step } = one('roxy');
+    step({}, 10);
+    r.grounded = false;
+    // big air (an unwound double flip takes a while)
+    r.y += 60;
+    r.vy = 14;
+    r.airT = 0.3;
+    r.xtreme = true;
+    r.xtremeT = 15;
+    step({ up: -1 }, 15);
+    step({ up: -1, boost: true, grabs: UBER_BITS[3] }, 10);
+    expect(r.uber).toBe(3);
+    // keep flipping until most of the way round twice, then let go
+    for (let i = 0; i < 600 && Math.abs(r.flip) < 3.6 * Math.PI; i++) step({ up: -1 });
+    let crashed = false;
+    let flipAtLanding = 0;
+    for (let i = 0; i < 900 && !r.grounded; i++) {
+      flipAtLanding = r.flip;
+      step({});
+      crashed ||= r.crash > 0;
+    }
+    expect(crashed || r.crash > 0).toBe(false);
+    expect(Math.round(Math.abs(flipAtLanding) / (2 * Math.PI))).toBe(2);
+  });
   for (const [name, hold] of [
     ['a spin', { steer: 1 }],
     ['a back flip', { up: -1 }],
