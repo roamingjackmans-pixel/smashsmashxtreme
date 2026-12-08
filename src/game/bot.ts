@@ -140,7 +140,8 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
       const u = r.rider.ubers[r.uber];
       const p = r.uberT / u.time;
       const left = tLand - 0.3 - margin * 0.5;
-      const keep = p < 1 ? left > 0 || p < 0.75 : sk > 0.6 && left > 0.4;
+      // (it plays to 100% by itself; past that only the good ones hold on, while there is air)
+      const keep = p < 1 || (sk > 0.6 && left > 0.4);
       if (keep) inp.grabs = UBER_BITS[r.uber];
     } else if (r.uber < 0) {
       // keep the rotation going while the rest of it fits

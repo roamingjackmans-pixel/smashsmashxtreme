@@ -1,10 +1,10 @@
-// Ubers are held: hold the buttons to take one to 100% (and past it, for more points); let go and it ends, at once
-// from 75% on, else it plays on to 75% first. Still in one at touchdown is a wipeout. With air enough, you can do
-// another once one has ended. The animation follows: held, it keeps going; let go, it winds down.
+// Ubers always play to 100% (let go before then and they finish themselves) and only land once done; hold the buttons
+// past 100% for more points, let go to end it. Still in one at touchdown is a wipeout. With air enough, you can do
+// another once one has ended, and several in one jump multiply each other. The animation follows the hold.
 import { describe, expect, it } from 'vitest';
 import { COURSES } from '../src/data/courses';
 import { UBER_BITS } from '../src/data/riders';
-import { Sim, noInput, type Input, type SimEvent } from '../src/game/sim';
+import { Sim, UBER_SLOW, noInput, type Input, type SimEvent } from '../src/game/sim';
 import { uberShow, WIND_DOWN, type UberShow } from '../src/render/uberPace';
 
 const DT = 1 / 60;
@@ -39,7 +39,7 @@ const progress = (o: ReturnType<typeof inAir>) => o.r.uberT / o.r.rider.ubers[o.
 describe('holding Ubers', () => {
   const slot = 1;
   const bits = UBER_BITS[slot];
-  it('let go early: it plays on to 75%, ends there, and lands as a sketchy one', () => {
+  it('let go early: it plays on to 100% by itself, ends there, and lands', () => {
     const o = inAir();
     o.step({ boost: true, grabs: bits }, 8);
     expect(o.r.uber).toBe(slot);
@@ -47,14 +47,50 @@ describe('holding Ubers', () => {
     // let go: it carries on by itself...
     o.step({}, 5);
     expect(o.r.uber).toBe(slot);
-    // ...and ends at 75%
-    for (let i = 0; i < 300 && o.r.uber >= 0; i++) o.step({});
+    // ...and ends at 100%
+    for (let i = 0; i < 400 && o.r.uber >= 0; i++) o.step({});
     expect(o.r.uber).toBe(-1);
-    expect(o.r.uberRuns[0].p).toBeGreaterThanOrEqual(0.75);
-    expect(o.r.uberRuns[0].p).toBeLessThan(0.8);
+    expect(o.r.uberRuns[0].p).toBeGreaterThanOrEqual(1);
+    expect(o.r.uberRuns[0].p).toBeLessThan(1.05);
     land(o);
     expect(o.r.crash).toBe(0);
-    expect(trick(o)?.name).toContain('Sketchy');
+    expect(trick(o)?.name).toBe(o.r.rider.ubers[slot].name);
+  });
+  it('an Uber not done by touchdown is a wipeout', () => {
+    const o = inAir(2, 0);
+    o.step({ boost: true, grabs: bits }, 8);
+    expect(o.r.uber).toBe(slot);
+    for (let i = 0; i < 600 && !o.r.grounded; i++) o.step({});
+    expect(o.r.crash).toBeGreaterThan(0);
+  });
+  it('takes 40% longer than its listed time at the base rate', () => {
+    expect(UBER_SLOW).toBe(1.4);
+  });
+  it('two Ubers at 125% are worth more than one held to 250%', () => {
+    const one = () => {
+      const o = inAir(220, 14);
+      o.step({ boost: true, grabs: bits }, 8);
+      for (let i = 0; i < 2000 && progress(o) < 2.5; i++) o.step({ grabs: bits });
+      o.step({}, 1);
+      land(o);
+      expect(o.r.crash).toBe(0);
+      return trick(o)!.pts;
+    };
+    const two = () => {
+      const o = inAir(220, 14);
+      for (let k = 0; k < 2; k++) {
+        o.step({ boost: true, grabs: bits }, 8);
+        for (let i = 0; i < 1000 && progress(o) < 1.25; i++) o.step({ grabs: bits });
+        o.step({}, 3);
+        expect(o.r.uber).toBe(-1);
+      }
+      land(o);
+      expect(o.r.crash).toBe(0);
+      const t = trick(o)!;
+      expect(t.name).toContain('Double Uber');
+      return t.pts;
+    };
+    expect(two()).toBeGreaterThan(one());
   });
   it('held to 100% then let go: the full Uber', () => {
     const o = inAir();

@@ -2,6 +2,7 @@
 // fires with X and its buttons in any order: X first, the grab first, or the grab held and then X.
 import { describe, expect, it } from 'vitest';
 import { COURSES } from '../src/data/courses';
+import { gearFor } from '../src/data/gear';
 import { RIDERS, UBER_BITS } from '../src/data/riders';
 import { Sim, noInput, type Input, type RState } from '../src/game/sim';
 
@@ -170,20 +171,23 @@ describe('Ubers with XTREME lit', () => {
 });
 
 describe('Ubers land', () => {
-  // on starting gear, every single-button Uber fits off a kicker and every two-button one off a big ramp
-  const offRamp = (riderId: string, slot: number, big: boolean) => {
-    const sim = new Sim(COURSES[0], 'race', false, [{ riderId, name: 'R', outfit: 0, gear: 'b-plank', local: true, human: true, bot: false }], 1);
+  // Ubers take a while and only land once done: off the biggest jump, a built-up rider (best gear, Air and Tricks
+  // upgraded) lands every one of the six, and even a starter lands every single-button one
+  const offRamp = (riderId: string, slot: number, built: boolean) => {
+    const rd = RIDERS.find((x) => x.id === riderId)!;
+    const gear = gearFor(rd.discipline)[built ? 5 : 0].id;
+    const sim = new Sim(COURSES[0], 'race', false, [{ riderId, name: 'R', outfit: 0, gear, local: true, human: true, bot: false, up: built ? { air: 3, tricks: 3 } : undefined }], 1);
     sim.countdown = 0;
     const r = sim.riders[0];
     const T = sim.track;
     const step = (inp: Partial<Input>, n = 1) => {
       for (let i = 0; i < n; i++) sim.step(1 / 60, new Map([[0, { ...noInput(), ...inp }]]));
     };
-    const rp = T.ramps.find((x) => (big ? x.h >= 4 : x.h < 3.2))!;
+    const rp = [...T.ramps].filter((x) => x.s0 > 200 && T.lanes(x.s0).length === 1).sort((a, b) => b.h - a.h)[0];
     r.s = rp.s0 - 25;
     r.x = (rp.x0 + rp.x1) / 2;
     r.y = T.groundY(r.s, r.x);
-    r.v = 24;
+    r.v = 26;
     r.xtreme = true;
     r.xtremeT = 15;
     for (let n = 0; r.grounded && n < 300; n++) step({ jump: r.s > rp.s0 - 12 });
@@ -191,7 +195,7 @@ describe('Ubers land', () => {
     step({ boost: true, grabs: UBER_BITS[slot] }, 8);
     const fired = r.uber === slot;
     let crashed = false;
-    for (let i = 0; i < 600 && !r.grounded && r.grind < 0; i++) {
+    for (let i = 0; i < 900 && !r.grounded && r.grind < 0; i++) {
       step({}, 1);
       crashed ||= r.crash > 0;
     }
@@ -200,9 +204,10 @@ describe('Ubers land', () => {
   for (const rd of RIDERS)
     it(rd.name, () => {
       for (let slot = 0; slot < 6; slot++) {
-        const res = offRamp(rd.id, slot, slot >= 4);
-        expect(res.fired, 'slot ' + slot).toBe(true);
-        expect(res.crashed, 'slot ' + slot).toBe(false);
+        const built = offRamp(rd.id, slot, true);
+        expect(built.fired, 'slot ' + slot).toBe(true);
+        expect(built.crashed, 'built-up, slot ' + slot).toBe(false);
+        if (slot < 4) expect(offRamp(rd.id, slot, false).crashed, 'starter, slot ' + slot).toBe(false);
       }
     });
 });

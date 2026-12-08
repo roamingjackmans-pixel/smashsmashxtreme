@@ -515,7 +515,7 @@ function howTo(): void {
       <b class="x">Wind up, then jump</b><br>Hold jump (A / Space) to crouch: the longer you crouch the higher you go, a tap barely leaves the snow and about half a second is a full jump. Landing takes the crouch away, so wind up again before the next one. While crouched you barely turn: the stick winds you up instead. Pull back for back flips, push forward for front flips, left or right for spins, then let go at the ramp's lip. A wound-up jump rotates fast in that direction (after a flip wind-up the stick only adds a small twist); an unwound jump spins and flips at half speed.<br><br>
       <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
       <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump off a rail just like off the snow: hold jump to crouch while you grind, wind up a spin or flip with the stick, and let go to pop off already turning that way. Ride off the end without jumping and you just drop down to the snow. Keep your balance while you grind: the meter shows which way you are tipping, so steer the other way to stay up (better Stability makes it easier). Tip too far and you slip off, losing that grind and your trick chain.<br><br>
-      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Hold the Uber's buttons to take it to 100%, and keep holding past that for more points; let go and it ends (let go before 75% and it plays on to 75% first, as a sketchy one). Let go before you land: still in an Uber at touchdown is a wipeout. Spins and flips keep going through it, and with enough air you can fit in another Uber once one ends. Wipe out and you lose XTREME.<br><br>
+      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. An Uber always plays to 100% (it only lands once it is done, so start it with air to spare). Hold its buttons past 100% for more points, and let go to end it: still in an Uber at touchdown is a wipeout. With enough air, fit in another once one ends: two or more in one jump multiply each other, so two quick ones beat one held for ages. Spins and flips keep going through them. Wipe out and you lose XTREME.<br><br>
       <b class="x">Three events on every course</b><br><b>Race</b>: first to the bottom wins (World Circuit races are clean: no items). <b>Showoff</b>: score as many trick points as you can before time runs out; the medal scores climb steeply on the later courses. <b>Carnage</b>: a race with every item where your tricks count too: every 10,000 points takes a second off your finishing time, so a big scorer who finishes second can still win.<br><br>
       <b class="x">Items</b><br>Smash the mystery gems. The further back you are, the wilder your luck: leaders get ❄️ snowballs, 🧊 ice patches, 🫧 bubbles and the 🎁 Decoy Gem (a fake gem dropped behind you); the middle gets 🧲 Snow Magnets, 🌙 Moon Boots, 🐧 Penguin Parades and 🚀 rockets; the back gets ⛄ avalanches, 🦍 yetis and 🌨️ blizzards on the leaders, and the ☄️ Frost Comet that arcs over everyone onto whoever is 1st. Only the very back can roll the 🦶 Yeti Rampage (become a giant yeti and flatten everyone at 150 km/h) or the 🌀 Snow Portal (swap places with a random rider ahead of you).<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y with the stick left or right shoves that way · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
@@ -1324,7 +1324,7 @@ const CONTROLS_KEYS: [string, string][] = [
   ['Crouch, let go to jump', 'Space (hold; wind up with A D W S)'],
   ['Grabs', 'J  K  L  I'],
   ['Boost · tweak a grab in the air', 'Shift'],
-  ['Uber (XTREME lit)', 'Shift + a grab, hold it, let go to land'],
+  ['Uber (XTREME lit)', 'Shift + a grab (hold past 100% for more)'],
   ['Use item', 'E'],
   ['Shove', 'F + A or D (the side)'],
   ['Pause', 'Esc'],
@@ -1334,7 +1334,7 @@ const CONTROLS_PAD: [string, string][] = [
   ['Crouch, let go to jump', 'A (hold; wind up with the stick)'],
   ['Grabs', 'LB  RB  LT  RT'],
   ['Boost · tweak a grab in the air', 'X'],
-  ['Uber (XTREME lit)', 'X + LB/RB/LT/RT, LB+LT or RB+RT; hold, let go to land'],
+  ['Uber (XTREME lit)', 'X + LB/RB/LT/RT, LB+LT or RB+RT (hold past 100% for more)'],
   ['Use item', 'B'],
   ['Shove', 'Y + stick left or right'],
   ['Pause', 'Start'],

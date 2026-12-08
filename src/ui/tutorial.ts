@@ -56,7 +56,7 @@ export class Tutorial {
       { title: 'Rails', keys: 'Ride onto the rail. Keep your balance: steer <b>A</b> / <b>D</b> against the way the meter tips', pad: 'Ride onto the rail. Keep your balance: steer the <b>stick</b> against the way the meter tips', setup: (t) => t.toRail(), done: (t) => t.rider.grind >= 0 && t.rider.grindT > 2 },
       { title: 'Items', keys: 'Smash the gems for items. Here\'s a rocket: press <b>E</b> to use it', pad: 'Smash the gems for items. Here\'s a rocket: press <b>B</b> to use it', setup: (t) => t.giveRocket(), done: (t) => t.rider.tally.items > t.itemsAt },
       { title: 'Shove', keys: 'A rider pulls up beside you. Press <b>F</b> with <b>A</b> or <b>D</b> (their side) to knock them down', pad: 'A rider pulls up beside you. Press <b>Y</b> with the <b>stick</b> toward them to knock them down', setup: (t) => t.helperBeside(), done: (t) => t.helperRider.crash > 0 },
-      { title: 'Uber', keys: 'XTREME is lit! In the air hold <b>Shift</b> + a grab for an Uber trick. Hold it, and let go before you land', pad: 'XTREME is lit! In the air hold <b>X</b> + <b>LB</b> (or another grab) for an Uber. Hold it, and let go before you land', setup: (t) => t.toRamp(true, true), done: trickWith((x) => x.uber) },
+      { title: 'Uber', keys: 'XTREME is lit! In the air hold <b>Shift</b> + a grab for an Uber trick, right as you leave the ramp: it has to reach 100% before you land', pad: 'XTREME is lit! In the air hold <b>X</b> + <b>LB</b> (or another grab) for an Uber, right as you leave the ramp: it has to reach 100% before you land', setup: (t) => t.toRamp(true, true), done: trickWith((x) => x.uber) },
     ];
     this.begin();
   }

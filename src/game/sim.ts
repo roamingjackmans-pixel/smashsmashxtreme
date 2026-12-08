@@ -269,8 +269,15 @@ export function jumpPop(charge: number): number {
 }
 /** how fast an Uber plays (its listed time is divided by this): quicker for riders with more Tricks */
 export function uberRate(st: Stats): number {
-  return 1.15 + st.tricks * 0.035;
+  // (Ubers take 40% longer than they used to, and play 40% slower)
+  return (1.15 + st.tricks * 0.035) / UBER_SLOW;
 }
+/** how much longer an Uber takes than its listed time at the base rate */
+export const UBER_SLOW = 1.4;
+/** an Uber held on past 100% earns this much of its points again per extra 100% */
+export const UBER_EXTRA = 0.6;
+/** each Uber after the first in one jump multiplies the jump's Uber points: two short ones beat one long one */
+export const UBER_COMBO = 0.5;
 /** how much of a jump's lift a rider gets: a little for the low-Air starters, the full jump with Air 12 */
 export function airScale(st: Stats): number {
   return 0.55 + st.air * 0.04;
@@ -841,12 +848,12 @@ export class Sim {
       }
     }
     if (r.uber >= 0) {
-      // hold its buttons to take it all the way (and past 100% for more points); let go and it ends, at once from 75%
-      // on, else it plays on to 75% first. Still going when you touch down is a wipeout, so let go in time.
+      // it always plays to 100% (let go before then and it finishes itself); hold its buttons past 100% for more points,
+      // and let go to end it. Still in it when you touch down is a wipeout: an Uber only lands once it is done.
       r.uberT += dt * uberRate(st);
       const bits = UBER_BITS[r.uber];
       const held = (inp.grabs & bits) === bits;
-      if (!held && r.uberT >= r.rider.ubers[r.uber].time * 0.75) this.endUber(r);
+      if (!held && r.uberT >= r.rider.ubers[r.uber].time) this.endUber(r);
     }
     // spins and flips work the same with or without an Uber going: hold to keep turning, let go and it finishes to the
     // next clean landing (an Uber never stops a spin or flip you are in)
@@ -1141,15 +1148,20 @@ export class Sim {
     let pts = 0;
     const spinDeg = Math.round(Math.abs(r.spin) / Math.PI) * 180;
     const flips = Math.round(Math.abs(r.flip) / (2 * Math.PI));
-    // every Uber of this jump: under 100% is sketchy (part of its points); held past 100% pays more
+    // every Uber of this jump: held past 100% earns more, and more than one in a jump multiplies them all (two at 125%
+    // are worth more than one held to 250%)
     const ubers = r.uberRuns.length > 0;
+    let uberPts = 0;
+    const uberNames: string[] = [];
     for (const run of r.uberRuns) {
       const u = r.rider.ubers[run.slot];
-      const mult = run.p < 1 ? run.p : 1 + (run.p - 1) * 0.8;
-      pts += Math.round(u.points * mult);
-      parts.push(run.p < 0.995 ? `Sketchy ${u.name}` : run.p >= 1.15 ? `${u.name} ${Math.round(run.p * 100)}%` : u.name);
+      uberPts += u.points * (1 + Math.max(0, run.p - 1) * UBER_EXTRA);
+      uberNames.push(run.p >= 1.15 ? `${u.name} ${Math.round(run.p * 100)}%` : u.name);
       book.push(`u${run.slot}`);
     }
+    if (uberNames.length > 1) parts.push(`${['', '', 'Double', 'Triple', 'Quadruple'][uberNames.length] ?? 'Mega'} Uber (${uberNames.join(' + ')})`);
+    else if (uberNames.length) parts.push(uberNames[0]);
+    pts += Math.round(uberPts * (1 + (r.uberRuns.length - 1) * UBER_COMBO));
     if (flips > 0) {
       const dir = r.flip > 0 ? 'Front' : 'Back';
       const cork = spinDeg >= 540;

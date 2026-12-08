@@ -143,7 +143,7 @@ export class Hud {
       if (r.uber >= 0) {
         const pct = Math.round((r.uberT / r.rider.ubers[r.uber].time) * 100);
         // hold it to get it to 100% (and past, for more); let go before you land
-        const tip = pct < 75 ? ' · hold!' : pct >= 100 ? ' · let go to land' : '';
+        const tip = pct < 100 ? ' · finishing…' : ' · hold for more, let go to land';
         bits.push(`UBER: ${r.rider.ubers[r.uber].name} <span class="chain">${pct}%</span>${tip}`);
       }
       if (flips >= 0.5) bits.push(`${Math.round(flips)} flip${Math.round(flips) === 1 ? '' : 's'}`);
