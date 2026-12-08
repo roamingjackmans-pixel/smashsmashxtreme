@@ -1,7 +1,7 @@
 // Bots: pick a line (ramps, rails, item boxes, the inside of turns), dodge rocks, trick to fit the air they get,
 // boost and use items. `skill` (0-1) is how well they do all of it.
 import type { Input, RState, Sim } from './sim';
-import { airRates, noInput } from './sim';
+import { airRates, noInput, uberRate } from './sim';
 import { UBER_BITS } from '../data/riders';
 
 const GRABS = [1, 2, 4, 8, 5, 3, 10, 12];
@@ -105,7 +105,7 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
       // an Uber that fits this air
       b.uber = -1;
       if (r.xtreme && R() < 0.85) {
-        const fits = r.rider.ubers.map((u, i) => [i, u.time / (0.85 + r.stats.tricks * 0.03)] as const).filter(([, d]) => d + 0.3 < tLand);
+        const fits = r.rider.ubers.map((u, i) => [i, u.time / uberRate(r.stats)] as const).filter(([, d]) => d + 0.3 < tLand);
         if (fits.length) b.uber = fits[Math.floor(R() * fits.length)][0];
       }
       if (!r.chamber && R() < 0.6) b.spinDir = R() < 0.5 ? -1 : 1;

@@ -126,7 +126,10 @@ export class Hud {
       const deg = Math.round(Math.abs(r.spin) / Math.PI) * 180;
       const flips = Math.abs(r.flip) / (2 * Math.PI);
       const bits: string[] = [];
-      if (r.uber >= 0) bits.push(`UBER: ${r.rider.ubers[r.uber].name}`);
+      if (r.uber >= 0) {
+        const pct = Math.min(100, Math.round((r.uberT / r.rider.ubers[r.uber].time) * 100));
+        bits.push(`UBER: ${r.rider.ubers[r.uber].name} <span class="chain">${pct}%</span>`);
+      }
       if (flips >= 0.5) bits.push(`${Math.round(flips)} flip${Math.round(flips) === 1 ? '' : 's'}`);
       if (deg >= 180) bits.push(String(deg));
       if (r.grab) bits.push(r.tweak ? '<span class="chain">TWEAKED!</span>' : 'grab!');

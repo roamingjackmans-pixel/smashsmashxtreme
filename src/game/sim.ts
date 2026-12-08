@@ -209,6 +209,10 @@ export function airRates(r: { stats: Stats }): { spin: number; flip: number } {
 export function jumpPop(charge: number): number {
   return 9.5 * Math.pow(Math.max(0, Math.min(1, charge)), 1.4);
 }
+/** how fast an Uber plays (its listed time is divided by this): quicker for riders with more Tricks */
+export function uberRate(st: Stats): number {
+  return 1.15 + st.tricks * 0.035;
+}
 /** how much of a jump's lift a rider gets: a little for the low-Air starters, the full jump with Air 12 */
 export function airScale(st: Stats): number {
   return 0.55 + st.air * 0.04;
@@ -660,7 +664,7 @@ export class Sim {
     r.x += (r.v * Math.sin(r.head) + inp.steer * (r.uber >= 0 ? 0 : 1.5)) * dt;
     r.v -= r.v * 0.02 * dt;
     r.y += r.vy * dt;
-    r.head -= r.head * 1.2 * dt;
+    if (!r.fromRail) r.head -= r.head * 1.2 * dt;
 
     // uber: XTREME lit, boost held, then a grab button
     const tr = STAT(st, 'tricks');
@@ -692,7 +696,7 @@ export class Sim {
       }
     }
     if (r.uber >= 0) {
-      r.uberT += dt * (0.85 + tr * 0.03);
+      r.uberT += dt * uberRate(st);
     } else {
       // how fast: the rider's tricks stat, and whether the jump was chambered
       const rates = airRates(r);
@@ -809,7 +813,7 @@ export class Sim {
           // coming down on a rail catches you: a spin or flip still turning is squared up onto it (SSX-style
           // forgiving). Only an unfinished Uber, or arriving upside down, falls past it.
           const flipErr = Math.abs(r.flip + r.flickFlip - Math.round((r.flip + r.flickFlip) / (2 * Math.PI)) * 2 * Math.PI);
-          const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time;
+          const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time * 0.75;
           if (uberUnfinished || flipErr > 1.25) continue;
           r.spin = Math.round((r.spin + r.flickSpin) / Math.PI) * Math.PI;
           r.flip = Math.round((r.flip + r.flickFlip) / (2 * Math.PI)) * 2 * Math.PI;
@@ -824,7 +828,7 @@ export class Sim {
         r.grounded = false;
         r.x = rx;
         r.y = ry;
-        r.head = 0;
+        r.head = T.railHead(rl, r.s);
         this.emit({ t: 'rail', r: r.idx });
         return;
       }
@@ -840,6 +844,8 @@ export class Sim {
     r.s += r.v * dt;
     r.x = T.railX(rl, r.s);
     r.y = T.railY(rl, r.s);
+    // facing along the rail, so hopping off a slanted rail carries on its line (and comes back down on it)
+    r.head = T.railHead(rl, r.s);
     r.lean = Math.sin(this.t * 9) * 0.25 + inp.steer * 0.5;
     // grinding builds boost and points
     r.boost = Math.min(1, r.boost + dt * 0.18);
@@ -866,7 +872,9 @@ export class Sim {
     r.flickSpin = r.flickFlip = 0;
     const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
     const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
-    const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time;
+    // an Uber three-quarters done or more still lands (sketchy, for part of its points); earlier than that is a wipeout
+    const uberProgress = r.uber >= 0 ? r.uberT / r.rider.ubers[r.uber].time : 1;
+    const uberUnfinished = uberProgress < 0.75;
     const grabbing = !onRail && r.grab !== 0 && STAT(st, 'stability') < 7;
     const bad = spinErr > tol || flipErr > tol * 1.1 || uberUnfinished || grabbing;
     r.y = gy;
@@ -888,8 +896,9 @@ export class Sim {
     const flips = Math.round(Math.abs(r.flip) / (2 * Math.PI));
     if (r.uber >= 0) {
       const u = r.rider.ubers[r.uber];
-      pts += u.points;
-      parts.push(u.name);
+      const done = Math.min(1, uberProgress);
+      pts += Math.round(u.points * done);
+      parts.push(done < 1 ? `Sketchy ${u.name}` : u.name);
       book.push(`u${r.uber}`);
     }
     if (flips > 0) {

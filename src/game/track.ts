@@ -184,84 +184,87 @@ export class Track {
       }
     }
 
-    // features: each one sits in a lane (one trail of a split, or the whole width), the same lane at both ends
+    // features, trail by trail: every trail (both sides of a split too) gets a jump or a rail every 60-100 m in a race
+    // (45-75 m in a showoff): never much more than about 4 seconds of riding without something to hit. A rail counts
+    // until its end. Nothing is placed where it would cross a ridge. Boost pads and item gems come on top.
     const show = event === 'showoff';
-    let s = 90;
-    let lastBoxes = 0;
-    const laneFor = (s0: number, s1: number): [number, number] | null => {
-      const a = this.lanes(s0);
-      const b = this.lanes(s1);
-      if (a.length !== b.length) return null;
-      const k = Math.floor(R() * a.length);
-      const lo = Math.max(a[k][0], b[k][0]);
-      const hi = Math.min(a[k][1], b[k][1]);
-      return hi - lo > 8 ? [lo, hi] : null;
-    };
-    while (s < course.length - 140) {
-      const r = R();
-      if (items && s - lastBoxes > 230) {
-        const xs: number[] = [];
-        const ls = this.lanes(s);
-        for (const [lo, hi] of ls) {
-          const parts = ls.length === 1 ? [0.2, 0.4, 0.6, 0.8] : [0.33, 0.67];
-          for (const f of parts) xs.push(lo + (hi - lo) * f);
-        }
-        this.boxes.push({ s, xs });
-        lastBoxes = s;
-        s += 30;
-        continue;
+    const gapMin = show ? 40 : 55;
+    const gapMax = show ? 70 : 88;
+    /** does [x0, x1] stay inside one trail all the way from s0 to s1? */
+    const fits = (x0: number, x1: number, s0: number, s1: number): boolean => {
+      for (let s = s0; s <= s1 + 0.01; s += 6) {
+        if (!this.lanes(s).some(([lo, hi]) => x0 >= lo + 0.5 && x1 <= hi - 0.5)) return false;
       }
-      if (r < (show ? 0.36 : 0.3)) {
-        // a kicker or two
-        const h = 1.6 + R() * 1.6;
-        const len = 8 + h * 2.5;
-        const lane = laneFor(s, s + len);
-        if (!lane) {
-          s += 20;
-          continue;
+      return true;
+    };
+    /** one jump or rail in the trail [lo, hi] at s; returns where it ends, or -1 if nothing fits */
+    const place = (s: number, lo: number, hi: number): number => {
+      const kinds = R() < (show ? 0.42 : 0.4) ? ['rail', 'kicker', 'big'] : R() < (show ? 0.5 : 0.3) ? ['big', 'kicker', 'rail'] : ['kicker', 'rail', 'big'];
+      for (const kind of kinds) {
+        if (kind === 'kicker') {
+          const h = 1.6 + R() * 1.6;
+          const len = 8 + h * 2.5;
+          const wid = Math.min(hi - lo - 2, 6 + R() * 8);
+          if (wid < 4) continue;
+          const cx = lo + 1 + wid / 2 + R() * Math.max(0, hi - lo - wid - 2);
+          if (!fits(cx - wid / 2, cx + wid / 2, s, s + len)) continue;
+          this.ramps.push({ s0: s, len, h, x0: cx - wid / 2, x1: cx + wid / 2, big: false });
+          // a second kicker beside it when there is room
+          const cx2 = cx - lo > hi - cx ? cx - wid / 2 - 7 : cx + wid / 2 + 7;
+          if (R() < 0.45 && fits(cx2 - 3, cx2 + 3, s + 6, s + 6 + len)) this.ramps.push({ s0: s + 6, len, h: h * 0.9, x0: cx2 - 3, x1: cx2 + 3, big: false });
+          return s + len;
         }
-        const wid = Math.min(lane[1] - lane[0] - 2, 6 + R() * 8);
-        const cx = lane[0] + wid / 2 + 1 + R() * Math.max(0, lane[1] - lane[0] - wid - 2);
-        this.ramps.push({ s0: s, len, h, x0: cx - wid / 2, x1: cx + wid / 2, big: false });
-        const cx2 = cx - lane[0] > lane[1] - cx ? cx - wid / 2 - 7 : cx + wid / 2 + 7;
-        if (R() < 0.45 && cx2 - 3 > lane[0] && cx2 + 3 < lane[1]) this.ramps.push({ s0: s + 6, len, h: h * 0.9, x0: cx2 - 3, x1: cx2 + 3, big: false });
-        s += 45 + R() * 30;
-      } else if (r < (show ? 0.6 : 0.46)) {
-        // the big one: across a whole trail
-        const h = 4 + R() * 2.5;
-        const len = 16 + h * 2.4;
-        const lane = laneFor(s, s + len);
-        if (!lane) {
-          s += 20;
-          continue;
+        if (kind === 'big') {
+          const h = 4 + R() * 2.5;
+          const len = 16 + h * 2.4;
+          if (hi - lo < 10 || !fits(lo + 0.5, hi - 0.5, s, s + len)) continue;
+          this.ramps.push({ s0: s, len, h, x0: lo + 0.5, x1: hi - 0.5, big: true });
+          return s + len;
         }
-        this.ramps.push({ s0: s, len, h, x0: lane[0] + 0.5, x1: lane[1] - 0.5, big: true });
-        s += 110 + R() * 40;
-      } else if (r < (show ? 0.82 : 0.66)) {
-        // rails
-        const len = 60 + R() * 50;
-        const lane = laneFor(s, s + len);
-        if (!lane) {
-          s += 20;
-          continue;
-        }
-        const mid = (lane[0] + lane[1]) / 2;
-        const half = (lane[1] - lane[0]) / 2 - 4;
+        // a rail (sometimes a pair)
+        const len = 45 + R() * 45;
+        const mid = (lo + hi) / 2;
+        const half = (hi - lo) / 2 - 3;
+        if (half < 2) continue;
         const cx = mid + (R() * 2 - 1) * half * 0.6;
-        const drift = Math.max(lane[0] + 2 - cx, Math.min(lane[1] - 2 - cx, (R() * 2 - 1) * 4));
+        const drift = Math.max(lo + 2 - cx, Math.min(hi - 2 - cx, (R() * 2 - 1) * 4));
+        if (!fits(Math.min(cx, cx + drift) - 1, Math.max(cx, cx + drift) + 1, s, s + len)) continue;
         this.rails.push({ s0: s, s1: s + len, x0: cx, x1: cx + drift, h: 0.9 + R() * 0.5 });
         const side = cx > mid ? -6 : 6;
-        if (R() < 0.5 && Math.abs(cx + side - mid) < half) this.rails.push({ s0: s + 4, s1: s + len - 6, x0: cx + side, x1: cx + drift + side, h: 0.9 + R() * 0.4 });
-        s += len + 25 + R() * 20;
-      } else if (r < 0.8) {
-        for (const ds of R() < 0.5 ? [0, 12] : [0]) {
-          const ls = this.lanes(s + ds);
-          const [lo, hi] = ls[Math.floor(R() * ls.length)];
-          this.pads.push({ s: s + ds, x: lo + 3 + R() * Math.max(0, hi - lo - 6) });
+        if (R() < 0.5 && fits(Math.min(cx, cx + drift) + side - 1, Math.max(cx, cx + drift) + side + 1, s + 4, s + len - 6)) this.rails.push({ s0: s + 4, s1: s + len - 6, x0: cx + side, x1: cx + drift + side, h: 0.9 + R() * 0.4 });
+        return s + len;
+      }
+      return -1;
+    };
+    // when each trail is due its next thing (two trails: index 0 left, 1 right; one trail: both share it)
+    const due = [100, 100];
+    let lastBoxes = 0;
+    let lastPad = 0;
+    for (let s = 90; s < course.length - 140; s += 4) {
+      const ls = this.lanes(s);
+      if (items && s - lastBoxes > 230) {
+        const xs: number[] = [];
+        for (const [lo, hi] of ls) for (const f of ls.length === 1 ? [0.2, 0.4, 0.6, 0.8] : [0.33, 0.67]) xs.push(lo + (hi - lo) * f);
+        this.boxes.push({ s, xs });
+        lastBoxes = s;
+      }
+      if (ls.length === 1) {
+        if (s >= Math.min(due[0], due[1])) {
+          const end = place(s, ls[0][0], ls[0][1]);
+          if (end > 0) due[0] = due[1] = end + gapMin + R() * (gapMax - gapMin);
         }
-        s += 35 + R() * 20;
       } else {
-        s += 30 + R() * 25;
+        for (let li = 0; li < 2; li++) {
+          if (s < due[li]) continue;
+          const end = place(s, ls[li][0], ls[li][1]);
+          if (end > 0) due[li] = end + gapMin + R() * (gapMax - gapMin);
+        }
+      }
+      // boost pads now and then, in any trail
+      if (s - lastPad > 140 && R() < 0.04) {
+        const [lo, hi] = ls[Math.floor(R() * ls.length)];
+        this.pads.push({ s, x: lo + 3 + R() * Math.max(0, hi - lo - 6) });
+        lastPad = s;
       }
     }
     // a run of boost pads to the finish
@@ -370,6 +373,10 @@ export class Track {
   railY(r: Rail, s: number): number {
     const x = this.railX(r, s);
     return this.baseY(s, x) + this.railH(r, s);
+  }
+  /** the heading (radians off straight downhill) of a rail's line */
+  railHead(r: Rail, _s?: number): number {
+    return Math.atan2(r.x1 - r.x0, r.s1 - r.s0);
   }
   railX(r: Rail, s: number): number {
     return r.x0 + ((s - r.s0) / (r.s1 - r.s0)) * (r.x1 - r.x0);
