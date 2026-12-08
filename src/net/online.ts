@@ -74,6 +74,10 @@ export class Online {
   onLobby: () => void = () => {};
   onClosed: (why: string) => void = () => {};
   onEvent: (e: SimEvent) => void = () => {};
+  /** a friend's status changed (online, offline, in a lobby) */
+  onFriends: () => void = () => {};
+  /** a friend invited you to their lobby */
+  onInvite: (m: { fromId: string; fromName: string; code: string; game: string; gameName?: string }) => void = () => {};
 
   async connect(): Promise<void> {
     if (this.socket?.connected) return;
@@ -95,6 +99,8 @@ export class Online {
       this.onClosed(m.reason);
     });
     socket.on('host:msg', (m: Msg) => this.fromHost(m));
+    socket.on('friends:update', () => this.onFriends());
+    socket.on('friend:invite', (m: { fromId: string; fromName: string; code: string; game: string; gameName?: string }) => this.onInvite(m));
     socket.on('guest:msg', (m: { from: string; msg: Msg }) => this.fromGuest(m.from, m.msg));
   }
 
@@ -138,6 +144,18 @@ export class Online {
         else res(r);
       }),
     );
+  }
+
+  /** invite a friend to the lobby you are in (they get a pop-up) */
+  async invite(userId: string): Promise<void> {
+    await this.connect();
+    await this.ack('friend:invite', { userId });
+  }
+  /** the lobby code a friend is in, if they are in one of this game's lobbies */
+  async friendLobby(userId: string): Promise<string> {
+    await this.connect();
+    const r = await this.ack<{ code: string; game: string }>('friend:lobby', { userId });
+    return r.code;
   }
 
   sendCfg(): void {

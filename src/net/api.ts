@@ -151,3 +151,27 @@ setOnSave(() => {
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = window.setTimeout(() => void push(), 1500);
 });
+
+// ------------------------------------------------------------------ friends (shared by all of Joseph's games)
+
+export interface Friend {
+  id: string;
+  name: string;
+  code: string;
+  online?: boolean;
+  /** which game they are in, and the lobby code if they are in one */
+  game?: string | null;
+  lobby?: string | null;
+}
+export interface FriendsView {
+  code: string;
+  friends: Friend[];
+  incoming: Friend[];
+  outgoing: Friend[];
+}
+export const Friends = {
+  list: () => api<FriendsView>('/friends'),
+  add: (code: string) => api<{ ok: boolean; friends: boolean; view: FriendsView }>('/friends/add', { code }),
+  accept: (id: string) => api<{ ok: boolean; view: FriendsView }>('/friends/accept', { id }),
+  remove: (id: string) => api<{ ok: boolean; view: FriendsView }>('/friends/remove', { id }),
+};

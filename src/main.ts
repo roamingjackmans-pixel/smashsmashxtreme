@@ -11,7 +11,7 @@ import { botInput } from './game/bot';
 import { ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
 import { endFrame, onDevice, PAD, padPressed, pollPad, readInput, rumble, touch, usingPad, wasPressed } from './input';
 import { padNav } from './ui/padnav';
-import { account, forgot, onAccount, resetPassword, restore, signIn, signOut } from './net/api';
+import { account, forgot, Friends, onAccount, resetPassword, restore, signIn, signOut, type Friend, type FriendsView } from './net/api';
 import { interpolateRemote, Online, type Result, type StartMsg } from './net/online';
 import { View } from './render/view';
 import { bookPct, courseUnlocked, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor } from './save';
@@ -55,7 +55,10 @@ function drawTopRight(): void {
     accountModal();
   });
 }
-onAccount(drawTopRight);
+onAccount(() => {
+  drawTopRight();
+  if (account.user) online.connect().catch(() => {});
+});
 
 function screen(html: string, dim = true): HTMLDivElement {
   screenEl?.remove();
@@ -585,19 +588,19 @@ function onlineMenu(): void {
   const r = riderById(profile.rider);
   const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
     <div class="title">Play <em>Online</em></div>
-    <div class="panel" style="width:min(480px,94vw)">
+    <div class="split" style="max-width:900px">
+    <div class="panel">
       <p>Riding as <b>${esc(r.name)}</b> <button class="smallbtn alt" data-rider>Change</button></p>
-      <button class="btn" data-host style="width:100%"><span>Host a game<small>Get a 4-digit code for up to 3 friends. Bots fill the rest.</small></span></button>
+      <button class="btn" data-host style="width:100%"><span>Host a game<small>Invite friends from your list, or share a 4-digit code. Bots fill the rest.</small></span></button>
       <label style="margin-top:14px">Join with a code</label>
       <div class="row" style="flex-wrap:nowrap"><input id="code" inputmode="numeric" maxlength="6" placeholder="1234"><button class="smallbtn" data-join>Join</button></div>
       <div class="err" id="er"></div>
+    </div>
+    <div class="panel" id="friends"></div>
     </div>`);
   const er = d.querySelector('#er') as HTMLElement;
-  const me = () => {
-    online.myLooks = looksFor(profile.rider);
-    const lo = loadout(profile.rider);
-    return [profile.rider, lo.outfit, lo.gear, account.user!.name] as const;
-  };
+  const me = myRiderArgs;
+  friendsPanel(d.querySelector('#friends') as HTMLElement, 'menu', er);
   on(d, '[data-back]', title);
   on(d, '[data-rider]', () => pickRider(() => onlineMenu(), 'Online'));
   on(d, '[data-host]', async () => {
@@ -628,12 +631,150 @@ function onlineMenu(): void {
   }
 }
 
+/** your rider, outfit, gear and name, for joining or hosting a room (and your looks, for the host to pass on) */
+function myRiderArgs(): [string, number, string, string] {
+  online.myLooks = looksFor(profile.rider);
+  const lo = loadout(profile.rider);
+  return [profile.rider, lo.outfit, lo.gear, account.user!.name];
+}
+
+/** join a room by its code and go to the lobby */
+async function joinByCode(code: string): Promise<void> {
+  await online.join(code, ...myRiderArgs());
+  lobby();
+}
+
+/** the panel that redraws when a friend's status changes (one at a time) */
+let friendsRefresh: (() => void) | null = null;
+online.onFriends = () => friendsRefresh?.();
+
+/**
+ * Your friends, the same list as in Shoallhell and the rest (one account for all the games): your friend code, add by
+ * code, requests to accept, and who is online. In a lobby you invite them; from Play Online you join a friend's lobby.
+ */
+function friendsPanel(el: HTMLElement, mode: 'menu' | 'lobby', er: HTMLElement): void {
+  let view: FriendsView | null = null;
+  const draw = () => {
+    if (!el.isConnected) {
+      if (friendsRefresh === load) friendsRefresh = null;
+      return;
+    }
+    if (!view) {
+      el.innerHTML = '<h3 class="x" style="margin:0">Friends</h3><p class="hint">Loading…</p>';
+      return;
+    }
+    const v = view;
+    const status = (f: Friend) => (!f.online ? 'Offline' : f.lobby && f.game === 'sx' ? 'In a Smash Smash Xtreme lobby' : f.game === 'sx' ? 'Online here' : f.lobby ? 'In another game' : 'Online');
+    const friends = [...v.friends].sort((a, b) => Number(!!b.online) - Number(!!a.online) || a.name.localeCompare(b.name));
+    el.innerHTML = `<h3 class="x" style="margin:0">Friends</h3>
+      <p class="hint" style="margin:4px 0 8px">Your friend code: <b style="color:var(--yellow);font-size:18px">${esc(v.code)}</b> (the same list as Shoallhell and Joseph's other games)</p>
+      <div class="row" style="flex-wrap:nowrap"><input id="fcode" inputmode="numeric" maxlength="6" placeholder="A friend's code"><button class="smallbtn" data-fadd>Add</button></div>
+      ${v.incoming.map((f) => `<div class="seat"><span class="who">${esc(f.name)}<div class="hint" style="font-weight:400">wants to be friends</div></span><button class="smallbtn" data-facc="${f.id}">Accept</button><button class="smallbtn alt" data-frem="${f.id}">No</button></div>`).join('')}
+      <div style="max-height:34vh;overflow:auto;margin-top:6px">${
+        friends.length
+          ? friends
+              .map((f) => {
+                const btn =
+                  mode === 'lobby'
+                    ? f.online
+                      ? `<button class="smallbtn" data-finv="${f.id}">Invite</button>`
+                      : ''
+                    : f.online && f.lobby && f.game === 'sx'
+                      ? `<button class="smallbtn" data-fjoin="${f.id}">Join</button>`
+                      : '';
+                return `<div class="seat"><span class="medal ${f.online ? 'm3' : 'm0'}" style="width:14px;height:14px"></span><span class="who">${esc(f.name)}<div class="hint" style="font-weight:400">${status(f)}</div></span>${btn}</div>`;
+              })
+              .join('')
+          : '<p class="hint">No friends yet: add someone with their friend code.</p>'
+      }</div>
+      ${v.outgoing.length ? `<p class="hint">Waiting on: ${v.outgoing.map((f) => esc(f.name)).join(', ')}</p>` : ''}`;
+    const act = async (f: () => Promise<{ view?: FriendsView } | unknown>) => {
+      try {
+        const r = (await f()) as { view?: FriendsView };
+        if (r?.view) view = r.view;
+        draw();
+      } catch (e) {
+        er.textContent = (e as Error).message;
+      }
+    };
+    const add = () => act(() => Friends.add((el.querySelector('#fcode') as HTMLInputElement).value.trim()));
+    on(el, '[data-fadd]', add);
+    el.querySelector('#fcode')?.addEventListener('keydown', (e) => (e as KeyboardEvent).key === 'Enter' && add());
+    on(el, '[data-facc]', (b) => act(() => Friends.accept(b.dataset.facc!)));
+    on(el, '[data-frem]', (b) => act(() => Friends.remove(b.dataset.frem!)));
+    on(el, '[data-finv]', async (b) => {
+      try {
+        await online.invite(b.dataset.finv!);
+        b.textContent = 'Invited ✓';
+        (b as HTMLButtonElement).disabled = true;
+      } catch (e) {
+        er.textContent = (e as Error).message;
+      }
+    });
+    on(el, '[data-fjoin]', async (b) => {
+      try {
+        er.textContent = 'Joining…';
+        await joinByCode(await online.friendLobby(b.dataset.fjoin!));
+      } catch (e) {
+        er.textContent = (e as Error).message;
+      }
+    });
+  };
+  const load = () => {
+    void Friends.list()
+      .then((v) => {
+        view = v;
+        draw();
+      })
+      .catch(() => {
+        view = { code: '…', friends: [], incoming: [], outgoing: [] };
+        draw();
+      });
+  };
+  friendsRefresh = load;
+  draw();
+  load();
+}
+
+/** a friend's invite: a pop-up wherever you are (in a run, a note instead, so nobody gets pulled out mid-race) */
+online.onInvite = (m) => {
+  if (m.game !== 'sx') {
+    alertBox(`${m.fromName} invited you to ${m.gameName ?? 'another game'}`);
+    return;
+  }
+  if (race && !race.ended) {
+    alertBox(`${m.fromName} invited you to their lobby (code ${m.code}): join from Play Online when this run is over`);
+    return;
+  }
+  const pop = document.createElement('div');
+  pop.className = 'screen dim';
+  pop.style.zIndex = '30';
+  pop.innerHTML = `<div class="panel" style="width:min(420px,92vw);text-align:center">
+    <div class="title" style="font-size:28px">Invite!</div>
+    <p><b>${esc(m.fromName)}</b> invited you to their Smash Smash Xtreme lobby.</p>
+    <div class="row" style="justify-content:center"><button class="btn" data-yes data-pad-start><span>Join</span></button><button class="btn ghost" data-x><span>Not now</span></button></div>
+    <div class="err" id="ier"></div></div>`;
+  ui.appendChild(pop);
+  sfx.itemGot();
+  rumble(0.3, 200);
+  pop.querySelector('[data-x]')!.addEventListener('click', () => pop.remove());
+  pop.querySelector('[data-yes]')!.addEventListener('click', async () => {
+    try {
+      await joinByCode(m.code);
+      pop.remove();
+    } catch (e) {
+      (pop.querySelector('#ier') as HTMLElement).textContent = (e as Error).message;
+    }
+  });
+};
+
 function lobby(): void {
   const d = screen(`<div class="title">Lobby <span class="code">${esc(online.code)}</span></div>
-    <div class="split" style="max-width:900px">
-      <div class="panel"><h3 class="x" style="margin:0">Riders</h3><div id="seats"></div><p class="hint">Friends join from Play Online with the code${online.host ? '' : ''}. Bots fill the empty spots.</p>
+    <div class="split" style="max-width:1150px">
+      <div class="panel"><h3 class="x" style="margin:0">Riders</h3><div id="seats"></div><p class="hint">Invite friends from your list, or share the code or link. Bots fill the empty spots.</p>
         <div class="row"><button class="smallbtn alt" data-rider>Change rider</button><button class="smallbtn alt" data-copy>Copy invite link</button></div></div>
       <div class="panel" id="cfg"></div>
+      <div class="panel" id="friends"></div>
     </div>
     <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-start data-pad-start><span>Start ▶</span></button>' : ''}<button class="btn ghost" data-leave><span>Leave</span></button></div>
     <div class="err" id="er"></div>`);
@@ -676,6 +817,7 @@ function lobby(): void {
   };
   online.onStart = (m) => startOnline(m);
   draw();
+  friendsPanel(d.querySelector('#friends') as HTMLElement, 'lobby', d.querySelector('#er') as HTMLElement);
   if (online.host) online.sendCfg();
   on(d, '[data-leave]', () => {
     online.leave();
@@ -805,7 +947,6 @@ function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, course
 
 let lastPad = 0;
 let roarT = 0;
-let slowmo = 0;
 let lastBump = 0;
 function handleEvent(e: SimEvent): void {
   const R = race;
@@ -928,8 +1069,6 @@ function handleEvent(e: SimEvent): void {
     case 'uberStart':
       if (mine) {
         say(e.name);
-        // a beat of slow motion to show it off (not online: everyone shares one clock there)
-        if (R.kind !== 'online') slowmo = 0.55;
       }
       break;
     case 'finish':
@@ -1134,10 +1273,7 @@ function frame(now: number): void {
     }
     const sim = R.sim;
     if (!R.paused) {
-      if (slowmo > 0) slowmo -= dt;
       acc += dt;
-      // slow motion runs every step in smaller slices of time (skipping steps instead looked like a frame-rate drop)
-      const timeScale = slowmo > 0 ? 0.4 : 1;
       const mine = readInput();
       let steps = 0;
       while (acc >= STEP && steps < 6) {
@@ -1151,7 +1287,7 @@ function frame(now: number): void {
             inputs.set(r.idx, botInput(sim, r, STEP));
           } else inputs.set(r.idx, r.idx === R.me ? (screenEl && !R.ended ? noInput() : mine) : botInput(sim, r, STEP));
         }
-        sim.step(STEP * timeScale, inputs);
+        sim.step(STEP, inputs);
         for (const e of sim.events) handleEvent(e);
         sim.events.length = 0;
         // a flick happens once, not once per step
@@ -1223,6 +1359,8 @@ onDevice(() => hud.hints(usingPad));
 title();
 void restore().then(() => {
   drawTopRight();
+  // signed in: stay connected so friends see you online and their invites reach you on any screen
+  if (account.user) online.connect().catch(() => {});
   if (params.get('join')) onlineMenu();
 });
 requestAnimationFrame(frame);
