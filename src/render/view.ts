@@ -246,7 +246,16 @@ export class View {
       for (let i = 0; i < n; i++) p.set([(Math.random() - 0.5) * 80, Math.random() * 40, (Math.random() - 0.5) * 80], i * 3);
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-      this.fall = new THREE.Points(g, new THREE.PointsMaterial({ color: th.embers ? 0xff7a1a : 0xffffff, size: th.embers ? 0.35 : 0.25, transparent: true, opacity: 0.85, map: dotTex(), depthWrite: false, blending: th.embers ? THREE.AdditiveBlending : THREE.NormalBlending }));
+      // snow, embers, blossom petals, blowing sand, or sprinkles
+      const sprinkles = th.fall === 'sprinkles';
+      if (sprinkles) {
+        const pal = [0xff4f9a, 0x3ad1ff, 0xffe14d, 0x7a5cff, 0x5bd96b, 0xffffff].map((c) => new THREE.Color(c));
+        const cols = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) pal[i % pal.length].toArray(cols, i * 3);
+        g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      }
+      const fallC = th.embers ? 0xff7a1a : typeof th.fall === 'number' ? th.fall : 0xffffff;
+      this.fall = new THREE.Points(g, new THREE.PointsMaterial({ color: sprinkles ? 0xffffff : fallC, vertexColors: sprinkles, size: th.embers ? 0.35 : th.fall !== undefined ? 0.32 : 0.25, transparent: true, opacity: 0.85, map: dotTex(), depthWrite: false, blending: th.embers ? THREE.AdditiveBlending : THREE.NormalBlending }));
       this.fall.frustumCulled = false;
       this.scene.add(this.fall);
     }
@@ -267,7 +276,7 @@ export class View {
     sim.track.world(s, x, y, tmp);
     const c = new THREE.Color();
     for (let i = 0; i < 90; i++) this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 30, Math.random() * 18, (Math.random() - 0.5) * 30, 0.9 + Math.random() * 0.6, c.setHSL(0.5 + Math.random() * 0.12, 1, 0.75));
-    for (let i = 0; i < 60; i++) this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 20, 4 + Math.random() * 10, (Math.random() - 0.5) * 20, 1.2, COL.white);
+    for (let i = 0; i < 60; i++) this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 20, 4 + Math.random() * 10, (Math.random() - 0.5) * 20, 1.2, COL.snow.set(sim.course.theme.snow));
     const me = sim.riders[this.follow];
     if (me && Math.abs(me.s - s) < 40) this.kick(1.2);
   }

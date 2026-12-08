@@ -26,9 +26,12 @@ Everything is original: the riders, the mountains, the music (synthesized live),
 Pads rumble on wipeouts, hits and hard landings where the browser allows it. Touch screens get on-screen buttons.
 
 ## Modes
-- **World Circuit**: each rider has six events (3 courses x Race and Showoff). Race: top 3 medal. Showoff: points
-  before the clock runs out. Golds (all riders together) open riders, courses, boards and skis; each rider's outfits
-  open with their own golds and Trick Book.
+- **World Circuit**: each rider has sixteen events (8 courses x Race and Showoff). Race: top 3 medal. Showoff:
+  points before the clock runs out. Golds (all riders together) open riders and courses; each rider's boards and skis
+  open with their own golds. XTREME lasts 15 s after your last trick.
+- **Courses**: Sunpeak Summit, Aurora Abyss and Magma Mountain, then five themed runs: Neon Metroplex (a snowed-in
+  city at dusk), Sunscorch Dunes (sand, no snow), Drive-Thru Drop (made-up fast-food chains and giant food), Sakura
+  Starfall (anime everything) and Megaramp Mayhem (huge jumps; with Air 7.5+ you can land on the sky rails after them).
 - **Quick Race**: any open course, either event, items and bots as you like.
 - **Online**: sign in (the Shoallhell account shared by all of Joseph's games), host a room and share the 4-digit
   code or invite link; bots fill the empty spots.

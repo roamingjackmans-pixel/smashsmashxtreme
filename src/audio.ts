@@ -182,6 +182,16 @@ const SONGS = [
   { root: 41, bass: [0, 0, 3, 3, 8, 8, 7, 5], arp: [0, 12, 7, 15, 19, 15, 12, 7], bpm: 126 },
   { root: 43, bass: [0, 0, 0, 10, 8, 8, 7, 7], arp: [0, 3, 7, 10, 12, 10, 7, 3], bpm: 140 },
   { root: 48, bass: [0, 5, 7, 5, 0, 5, 10, 7], arp: [12, 7, 4, 7, 12, 16, 19, 16], bpm: 118 },
+  // Neon Metroplex: minor, driving house
+  { root: 40, bass: [0, 0, 8, 8, 3, 3, 10, 7], arp: [0, 7, 15, 12, 19, 15, 12, 7], bpm: 128 },
+  // Sunscorch Dunes: a hot, snaky scale
+  { root: 50, bass: [0, 0, 1, 1, 5, 5, 4, 1], arp: [0, 1, 4, 7, 8, 7, 4, 1], bpm: 120 },
+  // Drive-Thru Drop: bouncy major
+  { root: 52, bass: [0, 0, 5, 5, 7, 7, 5, 4], arp: [0, 4, 7, 12, 16, 12, 7, 4], bpm: 150 },
+  // Sakura Starfall: sparkly, fast pop
+  { root: 49, bass: [5, 5, 7, 7, 4, 4, 9, 9], arp: [12, 16, 19, 24, 19, 16, 12, 7], bpm: 168 },
+  // Megaramp Mayhem: big power riffs
+  { root: 38, bass: [0, 0, 0, 3, 5, 5, 7, 10], arp: [0, 7, 12, 7, 0, 7, 10, 12], bpm: 145 },
 ];
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 

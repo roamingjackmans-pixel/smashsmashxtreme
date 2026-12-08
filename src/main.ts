@@ -899,8 +899,7 @@ function botsFor(exclude: string[], n: number, skill: number): Entrant[] {
 function startSingle(riderId: string, courseId: string, event: EventKind, kind: 'career' | 'quick'): void {
   const course = courseById(courseId);
   const lo = loadout(riderId);
-  const ci = COURSES.indexOf(course);
-  const skill = Math.min(0.95, 0.38 + totalGolds() * 0.02 + ci * 0.1 + (event === 'race' ? 0 : -0.1));
+  const skill = Math.min(0.95, 0.38 + totalGolds() * 0.02 + course.tier * 0.1 + (event === 'race' ? 0 : -0.1));
   const nBots = kind === 'career' ? (event === 'race' ? 5 : 3) : quick.bots;
   const items = kind === 'career' ? event === 'race' : quick.items;
   const me: Entrant = { riderId, name: riderById(riderId).name, outfit: 0, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId), looks: looksFor(riderId) };
@@ -938,7 +937,7 @@ function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, course
   hud.setup(sim, me, isTouch);
   hud.hints(usingPad);
   hud.show(true);
-  playMusic(COURSES.findIndex((c) => c.id === courseId));
+  playMusic(courseById(courseId).song);
   if (isTouch) buildTouch();
   say(event === 'race' ? 'Racers ready!' : 'Show off time!', true);
 }

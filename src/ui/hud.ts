@@ -23,7 +23,7 @@ export class Hud {
   private white: HTMLDivElement;
   private lines: HTMLDivElement;
   private flashEl: HTMLDivElement;
-  private last = { place: 0, letters: -1, item: '', x: false, clock: '', score: -1, speed: -1 };
+  private last = { place: 0, letters: -1, item: '', x: false, clock: '', score: -1, speed: -1, anime: false };
 
   constructor(root: HTMLElement) {
     this.el = document.createElement('div');
@@ -65,7 +65,7 @@ export class Hud {
     });
     this.item.style.display = sim.items ? '' : 'none';
     this.tricks.innerHTML = '';
-    this.last = { place: 0, letters: -1, item: '', x: false, clock: '', score: -1, speed: -1 };
+    this.last = { place: 0, letters: -1, item: '', x: false, clock: '', score: -1, speed: -1, anime: this.last.anime };
     (this.el.querySelector('.keys') as HTMLElement).style.display = touch ? 'none' : '';
   }
 
@@ -122,7 +122,13 @@ export class Hud {
       if (d) d.style.top = `${Math.min(100, (o.s / L) * 100)}%`;
     });
     this.white.style.opacity = r.blizz > 0 ? String(Math.min(1, r.blizz) * 0.85) : '0';
-    this.lines.style.opacity = r.boosting || r.rocket > 0 ? '1' : r.v > 33 ? '0.45' : '0';
+    // on the anime course the speed lines are bold manga lines, and they come in sooner
+    const anime = sim.course.theme.decor === 'anime';
+    if (anime !== this.last.anime) {
+      this.lines.classList.toggle('anime', anime);
+      this.last.anime = anime;
+    }
+    this.lines.style.opacity = r.boosting || r.rocket > 0 ? '1' : r.v > (anime ? 22 : 33) ? (anime ? '0.75' : '0.45') : '0';
     // what you are doing in the air right now
     if (!r.grounded && r.grind < 0 && r.crash <= 0 && r.airT > 0.2) {
       const deg = Math.round(Math.abs(r.spin) / Math.PI) * 180;

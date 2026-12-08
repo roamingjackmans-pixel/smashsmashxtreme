@@ -28,7 +28,12 @@ export interface Rail {
   x0: number;
   x1: number;
   h: number;
+  /** a sky rail: high up after a mega jump, only for riders with Air SKY_AIR or more; it slopes down to the snow at
+   * its end */
+  sky?: boolean;
 }
+/** the Air stat a rider needs to land on a sky rail */
+export const SKY_AIR = 7.5;
 export interface Pad {
   s: number;
   x: number;
@@ -67,6 +72,8 @@ export class Track {
   sections: { s0: number; s1: number; kind: 'single' | 'open' | 'split' }[] = [];
   ramps: Ramp[] = [];
   rails: Rail[] = [];
+  /** the sky rails among them */
+  skyRails: Rail[] = [];
   pads: Pad[] = [];
   boxes: BoxRow[] = [];
   hazards: Hazard[] = [];
@@ -143,10 +150,11 @@ export class Track {
           kind = 'single';
           len = 999;
         } else if (kind === 'single') {
-          kind = r < 0.55 ? 'split' : 'open';
+          // (the mega-jump course stays mostly one wide trail, so the big jumps and their sky rails fit)
+          kind = r < (course.layout === 'mega' ? 0.25 : 0.55) ? 'split' : 'open';
           len = kind === 'split' ? 300 + R() * 220 : 150 + R() * 130;
         } else if (kind === 'open') {
-          kind = r < 0.6 ? 'split' : 'single';
+          kind = r < (course.layout === 'mega' ? 0.2 : 0.6) ? 'split' : 'single';
           len = kind === 'split' ? 300 + R() * 220 : 130 + R() * 120;
         } else {
           kind = r < 0.55 ? 'single' : 'open';
@@ -189,13 +197,25 @@ export class Track {
     // until its end. Nothing is placed where it would cross a ridge. Boost pads and item gems come on top.
     const show = event === 'showoff';
     const gapMin = show ? 40 : 55;
-    const gapMax = show ? 70 : 88;
+    const gapMax = show ? 68 : 82;
     /** does [x0, x1] stay inside one trail all the way from s0 to s1? */
     const fits = (x0: number, x1: number, s0: number, s1: number): boolean => {
       for (let s = s0; s <= s1 + 0.01; s += 6) {
         if (!this.lanes(s).some(([lo, hi]) => x0 >= lo + 0.5 && x1 <= hi - 0.5)) return false;
       }
       return true;
+    };
+    /** the part of the trail around x that stays open all the way from s0 to s1 (null if x leaves every trail) */
+    const span = (x: number, s0: number, s1: number): [number, number] | null => {
+      let lo = -1e9;
+      let hi = 1e9;
+      for (let s = s0; s <= s1 + 0.01; s += 4) {
+        const l = this.lanes(s).find(([a, b]) => x >= a && x <= b);
+        if (!l) return null;
+        lo = Math.max(lo, l[0]);
+        hi = Math.min(hi, l[1]);
+      }
+      return hi > lo ? [lo, hi] : null;
     };
     /** one jump or rail in the trail [lo, hi] at s; returns where it ends, or -1 if nothing fits */
     const place = (s: number, lo: number, hi: number): number => {
@@ -217,8 +237,9 @@ export class Track {
         if (kind === 'big') {
           const h = 4 + R() * 2.5;
           const len = 16 + h * 2.4;
-          if (hi - lo < 10 || !fits(lo + 0.5, hi - 0.5, s, s + len)) continue;
-          this.ramps.push({ s0: s, len, h, x0: lo + 0.5, x1: hi - 0.5, big: true });
+          const sp = span((lo + hi) / 2, s, s + len);
+          if (!sp || sp[1] - sp[0] < 10) continue;
+          this.ramps.push({ s0: s, len, h, x0: sp[0] + 0.5, x1: sp[1] - 0.5, big: true });
           return s + len;
         }
         // a rail (sometimes a pair)
@@ -234,8 +255,59 @@ export class Track {
         if (R() < 0.5 && fits(Math.min(cx, cx + drift) + side - 1, Math.max(cx, cx + drift) + side + 1, s + 4, s + len - 6)) this.rails.push({ s0: s + 4, s1: s + len - 6, x0: cx + side, x1: cx + drift + side, h: 0.9 + R() * 0.4 });
         return s + len;
       }
+      // nothing else fits (a narrow or shifting trail): a small kicker right in the middle
+      const h = 1.4 + R() * 0.8;
+      for (const mid of [(lo + hi) / 2, lo + 2.5, hi - 2.5]) {
+        if (hi - lo >= 5 && fits(mid - 1.8, mid + 1.8, s, s + 10)) {
+          this.ramps.push({ s0: s, len: 10, h, x0: mid - 1.8, x1: mid + 1.8, big: false });
+          return s + 10;
+        }
+      }
       return -1;
     };
+    // Megaramp Mayhem: every so often a jump the size of a building, with sky rails where a high flyer comes down
+    const mega = course.layout === 'mega';
+    let lastMega = -999;
+    /** where a rider launched off a mega ramp comes back down through height hR above the snow (Air SKY_AIR) */
+    const comeDown = (s0: number, len: number, h: number, x: number, v: number, hR: number): number => {
+      const airK = 0.55 + SKY_AIR * 0.04;
+      const g = 15 * (1.12 - SKY_AIR * 0.02);
+      const lip = s0 + len;
+      const grade = this.gradeAt(lip);
+      let vy = Math.min(v * 0.75, ((1.7 * h) / len - grade) * v) * airK;
+      let y = this.baseY(lip, x) + h;
+      let s = lip;
+      const dt = 1 / 30;
+      for (let k = 0; k < 400; k++) {
+        vy -= g * dt;
+        y += vy * dt;
+        s += v * dt;
+        v -= v * 0.02 * dt;
+        if (vy < 0 && y - this.baseY(s, x) <= hR) return s;
+      }
+      return s;
+    };
+    const placeMega = (s: number, lo: number, hi: number): number => {
+      if (hi - lo < 13 || s - lastMega < 230) return -1;
+      const h = 9 + R() * 3;
+      const len = h * 2.2;
+      const sp = span((lo + hi) / 2, s, s + len);
+      if (!sp || sp[1] - sp[0] < 13) return -1;
+      [lo, hi] = sp;
+      const cx = (lo + hi) / 2;
+      const hR = 5 + R() * 1.5;
+      // a slower rider comes down sooner, a faster one later: the rail runs from one to past the other
+      const sA = comeDown(s, len, h, cx, 24, hR) - 6;
+      const sB = comeDown(s, len, h, cx, 36, hR) + 30;
+      const pair = hi - lo > 22;
+      const xs = pair ? [cx - 5, cx + 5] : [cx];
+      if (!xs.every((x) => fits(x - 1.5, x + 1.5, sA, sB))) return -1;
+      this.ramps.push({ s0: s, len, h, x0: lo + 0.5, x1: hi - 0.5, big: true });
+      for (const x of xs) this.rails.push({ s0: sA, s1: sB, x0: x, x1: x, h: hR, sky: true });
+      lastMega = s;
+      return sB;
+    };
+
     // when each trail is due its next thing (two trails: index 0 left, 1 right; one trail: both share it)
     const due = [100, 100];
     let lastBoxes = 0;
@@ -250,13 +322,15 @@ export class Track {
       }
       if (ls.length === 1) {
         if (s >= Math.min(due[0], due[1])) {
-          const end = place(s, ls[0][0], ls[0][1]);
+          let end = mega ? placeMega(s, ls[0][0], ls[0][1]) : -1;
+          if (end < 0) end = place(s, ls[0][0], ls[0][1]);
           if (end > 0) due[0] = due[1] = end + gapMin + R() * (gapMax - gapMin);
         }
       } else {
         for (let li = 0; li < 2; li++) {
           if (s < due[li]) continue;
-          const end = place(s, ls[li][0], ls[li][1]);
+          let end = mega ? placeMega(s, ls[li][0], ls[li][1]) : -1;
+          if (end < 0) end = place(s, ls[li][0], ls[li][1]);
           if (end > 0) due[li] = end + gapMin + R() * (gapMax - gapMin);
         }
       }
@@ -267,8 +341,40 @@ export class Track {
         lastPad = s;
       }
     }
+    // a last sweep: anywhere a trail would still go more than ~4 s without a jump or rail, drop a kicker into it
+    {
+      const side = (s: number, x: number) => {
+        const { c, I } = this.ridge(s);
+        return I < 1.5 ? 0 : x < c ? -1 : 1;
+      };
+      for (let s = 100; s < course.length - 260; s += 5) {
+        const ls = this.lanes(s);
+        for (const [lo, hi] of ls) {
+          const me = ls.length === 1 ? 0 : side(s, (lo + hi) / 2);
+          const mine = (fs: number, x: number) => {
+            const o = side(fs, x);
+            return me === 0 || o === 0 || o === me;
+          };
+          let next = Infinity;
+          for (const r of this.ramps) if (r.s0 + r.len >= s && r.s0 - s < next && mine(r.s0, (r.x0 + r.x1) / 2)) next = Math.max(0, r.s0 - s);
+          for (const r of this.rails) if (r.s1 >= s && r.s0 - s < next && mine(Math.max(s, r.s0), this.railX(r, Math.max(s, r.s0)))) next = Math.max(0, r.s0 - s);
+          if (next <= 115) continue;
+          for (let k = 60; k <= 110; k += 5) {
+            const at = s + k;
+            const l2 = this.lanes(at).find(([a, b]) => mine(at, (a + b) / 2) && side(at, (a + b) / 2) === (me || side(at, (a + b) / 2)));
+            if (!l2) continue;
+            const mid = (l2[0] + l2[1]) / 2;
+            if (l2[1] - l2[0] >= 5 && fits(mid - 1.8, mid + 1.8, at, at + 10)) {
+              this.ramps.push({ s0: at, len: 10, h: 1.4 + R() * 0.8, x0: mid - 1.8, x1: mid + 1.8, big: false });
+              break;
+            }
+          }
+        }
+      }
+    }
     // a run of boost pads to the finish
     this.pads.push({ s: course.length - 90, x: -4 }, { s: course.length - 90, x: 4 });
+    this.skyRails = this.rails.filter((r) => r.sky);
     this.ramps.sort((a, b) => a.s0 - b.s0);
     this.rampIdx = new Int16Array(Math.ceil(n * DS / 20) + 2).fill(-1);
     // per 20 m bucket, the first ramp that might cover it
@@ -365,8 +471,13 @@ export class Track {
     out.y = y;
     out.z = cz + Math.sin(yaw) * x;
   }
-  /** a rail rises from the snow over its first 7 m, so you can ride straight onto it */
+  /** a rail rises from the snow over its first 7 m, so you can ride straight onto it. A sky rail starts high and
+   * comes down to the snow over its last 18 m. */
   railH(r: Rail, s: number): number {
+    if (r.sky) {
+      const e = Math.max(0, Math.min(1, (r.s1 - s) / 18));
+      return 0.6 + (r.h - 0.6) * e * e * (3 - 2 * e);
+    }
     const k = Math.max(0, Math.min(1, (s - r.s0) / 7));
     return 0.12 + (r.h - 0.12) * k;
   }

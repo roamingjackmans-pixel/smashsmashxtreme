@@ -1,4 +1,5 @@
-// The three mountains. Each is generated from its seed (game/track.ts) and dressed by its theme (render/world.ts).
+// The courses. Each is generated from its seed (game/track.ts) and dressed by its theme (render/world.ts and
+// render/themes.ts): three mountains, then five themed runs (a city, a desert, fast food, anime, and the mega jumps).
 
 export interface Theme {
   skyTop: number;
@@ -15,7 +16,17 @@ export interface Theme {
   accent: number;
   accent2: number;
   /** what grows / glows beside the course */
-  decor: 'pines' | 'ice' | 'lava';
+  decor: 'pines' | 'ice' | 'lava' | 'city' | 'anime' | 'food' | 'desert';
+  /** what you ride on (default snow) */
+  surface?: 'snow' | 'sand';
+  /** colour of the rocks and cliffs */
+  rock?: number;
+  /** what drifts down around you instead of snow: a colour, or 'sprinkles' */
+  fall?: number | 'sprinkles';
+  /** cloud tint */
+  cloud?: number;
+  /** the names on the banners beside the course */
+  sponsors?: string[];
   stars: boolean;
   aurora: boolean;
   embers: boolean;
@@ -38,6 +49,12 @@ export interface Course {
   showoff: [number, number, number];
   /** seconds on the Showoff clock */
   showoffTime: number;
+  /** how good the bots are here (0 easiest) */
+  tier: number;
+  /** 'mega': a few enormous jumps, with sky rails after them that only a rider with Air 7.5+ can land on */
+  layout?: 'normal' | 'mega';
+  /** which soundtrack */
+  song: number;
   theme: Theme;
 }
 
@@ -53,6 +70,8 @@ export const COURSES: Course[] = [
     unlock: 0,
     showoff: [30000, 60000, 102000],
     showoffTime: 480,
+    tier: 0,
+    song: 0,
     theme: {
       skyTop: 0x1d6fe0,
       skyBottom: 0xbfe6ff,
@@ -85,6 +104,8 @@ export const COURSES: Course[] = [
     unlock: 2,
     showoff: [42000, 81000, 132000],
     showoffTime: 540,
+    tier: 1,
+    song: 1,
     theme: {
       skyTop: 0x050a24,
       skyBottom: 0x1b2f6b,
@@ -117,6 +138,8 @@ export const COURSES: Course[] = [
     unlock: 5,
     showoff: [48000, 96000, 150000],
     showoffTime: 585,
+    tier: 2,
+    song: 2,
     theme: {
       skyTop: 0x3a0d3f,
       skyBottom: 0xff8a3d,
@@ -136,6 +159,193 @@ export const COURSES: Course[] = [
       aurora: false,
       embers: true,
       snowfall: 0,
+    },
+  },
+  {
+    id: 'metroplex',
+    name: 'Neon Metroplex',
+    tagline: 'Downtown after a blizzard. Skyscrapers, streetlights, and a whole city watching.',
+    seed: 7171,
+    length: 8400,
+    twist: 0.5,
+    grade: 0.21,
+    unlock: 1,
+    showoff: [36000, 70000, 116000],
+    showoffTime: 510,
+    tier: 0.6,
+    song: 4,
+    theme: {
+      skyTop: 0x170b3b,
+      skyBottom: 0xff7a59,
+      fog: 0x5a3a72,
+      fogNear: 110,
+      fogFar: 560,
+      sun: 0xffc59a,
+      sunDir: [-0.5, 0.28, -0.8],
+      ambient: 0x8c7ad0,
+      ground: 0x9aa2b8,
+      snow: 0xf2f4ff,
+      snowShade: 0xaab0d6,
+      accent: 0xff2bd6,
+      accent2: 0x2bf0ff,
+      decor: 'city',
+      rock: 0x585c6e,
+      cloud: 0xffa9c8,
+      stars: true,
+      aurora: false,
+      embers: false,
+      snowfall: 0.35,
+      sponsors: ['NEON NOODLE', 'MEGAMART', 'SKYLINE FM', 'BYTE BANK', 'METRO PULSE', 'GRID TAXI', 'CITY SMASH', 'NIGHT OWL'],
+    },
+  },
+  {
+    id: 'dunes',
+    name: 'Sunscorch Dunes',
+    tagline: 'No snow at all. Board the sand between cactus and canyon walls under a blazing sun.',
+    seed: 2468,
+    length: 8700,
+    twist: 0.55,
+    grade: 0.21,
+    unlock: 2,
+    showoff: [38000, 74000, 122000],
+    showoffTime: 525,
+    tier: 1,
+    song: 5,
+    theme: {
+      skyTop: 0x2f8fe0,
+      skyBottom: 0xffe2a8,
+      fog: 0xf2d29c,
+      fogNear: 130,
+      fogFar: 640,
+      sun: 0xfff2c4,
+      sunDir: [0.25, 0.9, -0.3],
+      ambient: 0xffd59a,
+      ground: 0xe0a868,
+      snow: 0xf4cf8e,
+      snowShade: 0xc98f52,
+      accent: 0xff6a2b,
+      accent2: 0x18c6b4,
+      decor: 'desert',
+      surface: 'sand',
+      rock: 0xb4573a,
+      fall: 0xe8c48a,
+      cloud: 0xfff3dc,
+      stars: false,
+      aurora: false,
+      embers: false,
+      snowfall: 0.12,
+      sponsors: ['CACTUS COOLER', 'SAND SHARK', 'MIRAGE', 'DUNE BUGGY', 'SUNBURN', 'NO SHADE', 'HOT ROCKS', 'XTREME!'],
+    },
+  },
+  {
+    id: 'drivethru',
+    name: 'Drive-Thru Drop',
+    tagline: 'A mountain of soft serve through the fast-food strip. Giant burgers. Fries the size of trees.',
+    seed: 5150,
+    length: 9000,
+    twist: 0.55,
+    grade: 0.22,
+    unlock: 3,
+    showoff: [42000, 81000, 132000],
+    showoffTime: 540,
+    tier: 1.4,
+    song: 6,
+    theme: {
+      skyTop: 0x3aa0ff,
+      skyBottom: 0xfff0c8,
+      fog: 0xffe7c2,
+      fogNear: 120,
+      fogFar: 600,
+      sun: 0xfff6d8,
+      sunDir: [0.35, 0.85, -0.4],
+      ambient: 0xfff1e2,
+      ground: 0xffe9c4,
+      snow: 0xfffaf0,
+      snowShade: 0xf0d6b0,
+      accent: 0xe8222b,
+      accent2: 0xffc414,
+      decor: 'food',
+      rock: 0x9a5a2a,
+      fall: 'sprinkles',
+      stars: false,
+      aurora: false,
+      embers: false,
+      snowfall: 0.3,
+      sponsors: ['MEGA MUNCH', 'CLUCK SHACK', 'TACO TWISTER', 'SLICE PALACE', 'DONUT DYNASTY', 'SPUD STOP', 'NOODLE NOW', 'SHAKE SHAFT'],
+    },
+  },
+  {
+    id: 'sakura',
+    name: 'Sakura Starfall',
+    tagline: 'Pastel skies, blossom petals, shrine gates and giant robots. Everything is anime.',
+    seed: 3939,
+    length: 9300,
+    twist: 0.62,
+    grade: 0.23,
+    unlock: 4,
+    showoff: [44000, 86000, 140000],
+    showoffTime: 555,
+    tier: 1.8,
+    song: 7,
+    theme: {
+      skyTop: 0x7fb8ff,
+      skyBottom: 0xffd0e8,
+      fog: 0xffdcee,
+      fogNear: 120,
+      fogFar: 600,
+      sun: 0xfff8e0,
+      sunDir: [-0.3, 0.32, 0.9],
+      ambient: 0xffc6e4,
+      ground: 0xfde8f2,
+      snow: 0xfffbfe,
+      snowShade: 0xe7c2dc,
+      accent: 0xff3d8b,
+      accent2: 0x5ce1ff,
+      decor: 'anime',
+      rock: 0x8a7ab8,
+      fall: 0xff9cc8,
+      cloud: 0xffffff,
+      stars: false,
+      aurora: false,
+      embers: false,
+      snowfall: 0.7,
+      sponsors: ['すごい!!', 'SMASH☆SMASH', 'がんばれ!', 'ドキドキ', 'KIRA KIRA', 'スピード!', 'NYAA~', 'XTREME☆'],
+    },
+  },
+  {
+    id: 'megaramp',
+    name: 'Megaramp Mayhem',
+    tagline: 'Jumps the size of buildings. Air 7.5 or better and you can stick the sky rails on the way down.',
+    seed: 8080,
+    length: 8100,
+    twist: 0.4,
+    grade: 0.22,
+    unlock: 6,
+    showoff: [50000, 98000, 160000],
+    showoffTime: 495,
+    tier: 2.2,
+    song: 8,
+    layout: 'mega',
+    theme: {
+      skyTop: 0x0a5fd6,
+      skyBottom: 0xd8f1ff,
+      fog: 0xd8ecff,
+      fogNear: 150,
+      fogFar: 700,
+      sun: 0xffffff,
+      sunDir: [0.3, 0.75, -0.5],
+      ambient: 0xa8d0ff,
+      ground: 0xeaf4ff,
+      snow: 0xffffff,
+      snowShade: 0xbcd4f0,
+      accent: 0xff7a00,
+      accent2: 0xffd400,
+      decor: 'pines',
+      stars: false,
+      aurora: false,
+      embers: false,
+      snowfall: 0,
+      sponsors: ['MEGA AIR', 'SEND IT', 'NO BRAKES', 'HUCK FEST', 'SKY RAIL', 'GRAVITY? NO', 'BIG AIR', 'XTREME!'],
     },
   },
 ];

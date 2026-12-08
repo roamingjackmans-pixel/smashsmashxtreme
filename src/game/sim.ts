@@ -9,7 +9,7 @@ import { GRAB_NAMES, GRAB_POINTS, resolveGrab, spinPoints, XTREME } from '../dat
 /** seconds XTREME lasts after your last trick */
 export const XTREME_HOLD = 15;
 import type { Looks } from '../data/cosmetics';
-import { Track, rng, WALL } from './track';
+import { SKY_AIR, Track, rng, WALL } from './track';
 
 export interface Input {
   steer: number;
@@ -679,6 +679,17 @@ export class Sim {
     r.v -= r.v * 0.02 * dt;
     r.y += r.vy * dt;
     if (!r.fromRail) r.head -= r.head * 1.2 * dt;
+    // coming down after a mega jump with Air enough for the sky rails, you drift over onto the nearest one
+    if (r.vy < 0 && r.stats.air >= SKY_AIR && T.skyRails.length) {
+      for (const rl of T.skyRails) {
+        if (r.s < rl.s0 - 40 || r.s > rl.s1 - 6) continue;
+        const dx = T.railX(rl, Math.max(r.s, rl.s0)) - r.x;
+        if (Math.abs(dx) < 7) {
+          r.x += Math.max(-3.5 * dt, Math.min(3.5 * dt, dx));
+          break;
+        }
+      }
+    }
 
     // uber: XTREME lit, boost held, then a grab button
     const tr = STAT(st, 'tricks');
@@ -828,6 +839,8 @@ export class Sim {
     for (let i = 0; i < T.rails.length; i++) {
       const rl = T.rails[i];
       if (r.s < rl.s0 || r.s > rl.s1 - 4) continue;
+      // sky rails: only from the air, and only for a rider who flies high enough
+      if (rl.sky && (fromGround || r.stats.air < SKY_AIR)) continue;
       const rx = T.railX(rl, r.s);
       if (Math.abs(rx - r.x) > (fromGround ? 1.0 : 1.6)) continue;
       const ry = T.railY(rl, r.s);

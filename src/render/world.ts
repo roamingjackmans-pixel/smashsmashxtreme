@@ -5,6 +5,7 @@ import type { Theme } from '../data/courses';
 import { DS, rng, type Track } from '../game/track';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mat } from './riderModel';
+import { OWN_HORIZON, sandTexture, themedScenery } from './themes';
 
 const tmp = { x: 0, y: 0, z: 0 };
 const C = new THREE.Color();
@@ -77,8 +78,9 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   const snow = new THREE.Color(theme.snow);
   const shade = new THREE.Color(theme.snowShade);
   const ground = new THREE.Color(theme.ground);
-  const rock = new THREE.Color(theme.decor === 'lava' ? 0x3a2a2c : theme.decor === 'ice' ? 0x3c4a78 : 0x6b6560);
-  const snowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, map: snowTexture(), normalMap: snowNormal(), normalScale: new THREE.Vector2(0.12, 0.12) });
+  const rock = new THREE.Color(theme.rock ?? (theme.decor === 'lava' ? 0x3a2a2c : theme.decor === 'ice' ? 0x3c4a78 : 0x6b6560));
+  const sand = theme.surface === 'sand';
+  const snowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: sand ? 0.97 : 0.88, metalness: 0, map: sand ? sandTexture() : snowTexture(), normalMap: snowNormal(), normalScale: new THREE.Vector2(sand ? 0.3 : 0.12, sand ? 0.3 : 0.12) });
   const noise = (a: number, b: number) => Math.sin(a * 0.13 + b * 0.71) * 0.5 + Math.sin(a * 0.37 - b * 0.23) * 0.3 + Math.sin(a * 0.91 + b * 1.37) * 0.2;
   const CH = 40;
   for (let i0 = 0; i0 < T.n - 1; i0 += CH) {
@@ -268,7 +270,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
           posts.push(new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y + rh / 2, tmp.z), new THREE.Quaternion(), new THREE.Vector3(1, rh, 1)));
         }
       }
-      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.08, 6);
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, rl.sky ? 0.16 : 0.08, 6);
       tube.deleteAttribute('uv');
       tubes.push(tube);
     }
@@ -382,6 +384,8 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   }
 
   // ---------------------------------------------------------------- beside the course
+  const themed = theme.decor === 'city' || theme.decor === 'anime' || theme.decor === 'food' || theme.decor === 'desert';
+  if (!themed) {
   const decorGeo = theme.decor === 'pines' ? pineGeometry() : theme.decor === 'ice' ? new THREE.OctahedronGeometry(1, 0) : spireGeometry();
   const decorMat = theme.decor === 'ice' ? new THREE.MeshLambertMaterial({ color: theme.accent2, emissive: theme.accent2, emissiveIntensity: 0.35, flatShading: true }) : new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const mats4: { s: number; m: THREE.Matrix4 }[] = [];
@@ -411,6 +415,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     mats4.push({ s: s2, m: new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y - 0.3, tmp.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R() * 6.28, 0)), theme.decor === 'ice' ? new THREE.Vector3(sc * 0.6, sc * 2.6, sc * 0.6) : new THREE.Vector3(sc, sc, sc)) });
   }
   instanced(decorGeo, decorMat, mats4);
+  }
 
   if (theme.decor === 'lava') {
     // glowing lava rivers down both outer slopes
@@ -463,7 +468,21 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   };
   const mtnMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, fog: false });
   const peaks = [0, 1, 2].map((v) => peakGeometry(T.course.seed * 13 + v, theme));
-  for (let i = 0; i < 24; i++) {
+  if (themed)
+    themedScenery({
+      T,
+      theme,
+      R,
+      group,
+      animated,
+      instanced,
+      addAt: (s, o) => {
+        group.add(o);
+        segOf(s).objs.push(o);
+      },
+      far: { cx, cz, cy, reach, clear },
+    });
+  for (let i = 0; i < (OWN_HORIZON.has(theme.decor) ? 0 : 24); i++) {
     const a = (i / 24) * Math.PI * 2 + R() * 0.2;
     const m = new THREE.Mesh(peaks[i % 3], mtnMat);
     const h = 420 + R() * 560;
@@ -587,7 +606,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   };
   gate(18, 'SMASH SMASH XTREME', theme.accent);
   gate(T.length, 'FINISH', 0x111111);
-  const sponsors = ['FROSTBYTE COLA', 'YETI ENERGY', 'POWDER HOUND', 'BIG AIR', 'NO BRAKES', 'SMASH IT', 'GNARCADE', 'XTREME!'];
+  const sponsors = theme.sponsors ?? ['FROSTBYTE COLA', 'YETI ENERGY', 'POWDER HOUND', 'BIG AIR', 'NO BRAKES', 'SMASH IT', 'GNARCADE', 'XTREME!'];
   for (let s = 160, k = 0; s < T.length - 60; s += 170 + R() * 90, k++) {
     const side = k % 2 ? 1 : -1;
     const x = side * (T.wAt(s) + 5);
@@ -620,10 +639,35 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   sun.position.copy(sunDir).multiplyScalar(1500);
   sun.lookAt(0, 0, 0);
   skyGroup.add(sun);
+  if (theme.decor === 'anime') {
+    // an anime sunburst: soft rays fanning out behind the sun
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 512;
+    const g = cv.getContext('2d')!;
+    for (let i = 0; i < 24; i++) {
+      const a0 = (i / 24) * Math.PI * 2;
+      const gr = g.createRadialGradient(256, 256, 20, 256, 256, 256);
+      gr.addColorStop(0, i % 2 ? 'rgba(255,255,255,0.55)' : 'rgba(255,214,236,0.45)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.moveTo(256, 256);
+      g.arc(256, 256, 256, a0, a0 + Math.PI / 24);
+      g.fill();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const burst = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthWrite: false }));
+    burst.position.copy(sunDir).multiplyScalar(1550);
+    burst.lookAt(0, 0, 0);
+    burst.renderOrder = -9;
+    skyGroup.add(burst);
+    animated.push((t) => (burst.rotation.z = t * 0.05));
+  }
   // clouds: soft drifting puffs around the horizon
   {
     const tex = cloudTexture();
-    const tint = theme.decor === 'lava' ? 0xffb08a : theme.decor === 'ice' ? 0x56679e : 0xffffff;
+    const tint = theme.cloud ?? (theme.decor === 'lava' ? 0xffb08a : theme.decor === 'ice' ? 0x56679e : 0xffffff);
     const clouds: THREE.Sprite[] = [];
     for (let i = 0; i < 34; i++) {
       const a = R() * Math.PI * 2;
@@ -835,7 +879,7 @@ function peakGeometry(seed: number, theme: Theme): THREE.BufferGeometry {
   g.computeVertexNormals();
   const nrm = g.attributes.normal;
   const snowC = new THREE.Color(theme.snow);
-  const rockC = new THREE.Color(theme.decor === 'lava' ? 0x3a2228 : theme.decor === 'ice' ? 0x24315e : 0x4d5868);
+  const rockC = new THREE.Color(theme.rock ?? (theme.decor === 'lava' ? 0x3a2228 : theme.decor === 'ice' ? 0x24315e : 0x4d5868));
   const air = new THREE.Color(theme.fog);
   const cols: number[] = [];
   for (let i = 0; i < p.count; i++) {
@@ -864,7 +908,7 @@ function rockGeometry(seed: number, theme: Theme): THREE.BufferGeometry {
   }
   g.computeVertexNormals();
   const nrm = g.attributes.normal;
-  const rockC = new THREE.Color(theme.decor === 'lava' ? 0x2e2022 : theme.decor === 'ice' ? 0x37476e : 0x5e5853);
+  const rockC = new THREE.Color(theme.rock ?? (theme.decor === 'lava' ? 0x2e2022 : theme.decor === 'ice' ? 0x37476e : 0x5e5853));
   const snowC = new THREE.Color(theme.snow);
   const cols: number[] = [];
   for (let i = 0; i < p.count; i++) {

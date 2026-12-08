@@ -151,6 +151,7 @@
       #hud .chain { color: var(--yellow); }
       #hud .flash { position: absolute; inset: 0; background: #fff; opacity: 0; transition: opacity 0.4s; }
       #hud .white { position: absolute; inset: 0; background: radial-gradient(circle, rgba(255,255,255,0.65), rgba(255,255,255,0.97)); opacity: 0; transition: opacity 0.5s; }
+      #hud .speedlines.anime { background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(40,10,60,0) 0deg, rgba(40,10,60,0) 3deg, rgba(40,10,60,0.32) 3.4deg, rgba(255,255,255,0) 4deg, rgba(255,255,255,0) 7deg, rgba(255,255,255,0.4) 7.3deg, rgba(255,255,255,0) 7.8deg); -webkit-mask: radial-gradient(circle, transparent 30%, #000 70%); mask: radial-gradient(circle, transparent 30%, #000 70%); animation: spinlines 0.18s linear infinite; }
       #hud .speedlines { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s; background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.0) 0deg, rgba(255,255,255,0.0) 5deg, rgba(255,255,255,0.18) 5.5deg, rgba(255,255,255,0.0) 6deg); -webkit-mask: radial-gradient(circle, transparent 38%, #000 75%); mask: radial-gradient(circle, transparent 38%, #000 75%); animation: spinlines 0.25s linear infinite; }
       @keyframes spinlines { to { transform: rotate(6deg); } }
       #hud .keys { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-family: system-ui, sans-serif; font-style: normal; text-transform: none; font-size: 12px; opacity: 0.7; white-space: nowrap; }
