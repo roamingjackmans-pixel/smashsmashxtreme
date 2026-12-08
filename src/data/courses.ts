@@ -51,8 +51,8 @@ export const COURSES: Course[] = [
     twist: 0.45,
     grade: 0.2,
     unlock: 0,
-    showoff: [12000, 25000, 42000],
-    showoffTime: 90,
+    showoff: [14000, 28000, 48000],
+    showoffTime: 160,
     theme: {
       skyTop: 0x1d6fe0,
       skyBottom: 0xbfe6ff,
@@ -83,8 +83,8 @@ export const COURSES: Course[] = [
     twist: 0.6,
     grade: 0.22,
     unlock: 2,
-    showoff: [16000, 33000, 55000],
-    showoffTime: 100,
+    showoff: [18000, 36000, 60000],
+    showoffTime: 180,
     theme: {
       skyTop: 0x050a24,
       skyBottom: 0x1b2f6b,
@@ -115,8 +115,8 @@ export const COURSES: Course[] = [
     twist: 0.7,
     grade: 0.24,
     unlock: 5,
-    showoff: [20000, 40000, 65000],
-    showoffTime: 110,
+    showoff: [22000, 44000, 70000],
+    showoffTime: 195,
     theme: {
       skyTop: 0x3a0d3f,
       skyBottom: 0xff8a3d,
