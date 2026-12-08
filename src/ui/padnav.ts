@@ -4,6 +4,41 @@ import { menuDir, padPressed, PAD, usingPad, wasPressed } from '../input';
 
 const CLICKABLE = 'button:not(:disabled), [data-r], [data-acct], input[type=range]';
 let focused: HTMLElement | null = null;
+/** who the highlight was on, so it can find the same button again after a screen redraws itself */
+let focusKey = '';
+let focusRect: DOMRect | null = null;
+let lastTop: HTMLElement | null = null;
+
+/** a button's identity across redraws: its data-* attributes, else its tag and text */
+function keyOf(el: HTMLElement): string {
+  const data = el
+    .getAttributeNames()
+    .filter((n) => n.startsWith('data-') && n !== 'data-pad-start')
+    .map((n) => `${n}=${el.getAttribute(n)}`)
+    .join('&');
+  return data || `${el.tagName}:${(el.textContent ?? '').trim().slice(0, 40)}`;
+}
+
+/** after a redraw: the same button if it is still there and usable, else whatever now sits nearest to where it was */
+function relocate(list: HTMLElement[]): HTMLElement | null {
+  if (!focusKey) return null;
+  const same = list.find((e) => keyOf(e) === focusKey);
+  if (same) return same;
+  if (!focusRect) return null;
+  const cx = focusRect.left + focusRect.width / 2;
+  const cy = focusRect.top + focusRect.height / 2;
+  let best: HTMLElement | null = null;
+  let bd = 140;
+  for (const e of list) {
+    const r = e.getBoundingClientRect();
+    const d = Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy);
+    if (d < bd) {
+      bd = d;
+      best = e;
+    }
+  }
+  return best;
+}
 
 function topScreen(ui: HTMLElement): HTMLElement | null {
   const screens = [...ui.querySelectorAll<HTMLElement>(':scope > .screen')].filter((s) => !s.classList.contains('hidden'));
@@ -30,6 +65,8 @@ function setFocus(el: HTMLElement | null): void {
   focused?.classList.remove('padfocus');
   focused = el;
   if (el) {
+    focusKey = keyOf(el);
+    focusRect = el.getBoundingClientRect();
     el.classList.add('padfocus');
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
@@ -42,7 +79,7 @@ function defaultFocus(list: HTMLElement[]): HTMLElement | null {
 
 function move(list: HTMLElement[], dir: string): void {
   if (!focused || !list.includes(focused)) {
-    setFocus(defaultFocus(list));
+    setFocus(relocate(list) ?? defaultFocus(list));
     return;
   }
   const a = focused.getBoundingClientRect();
@@ -89,9 +126,23 @@ export function padNav(ui: HTMLElement, escBack: boolean): boolean {
     setFocus(null);
     return false;
   }
+  // a different screen starts on its own default; only a screen redrawing itself keeps the highlight where it was
+  if (top !== lastTop) {
+    lastTop = top;
+    focused?.classList.remove('padfocus');
+    focused = null;
+    focusKey = '';
+    focusRect = null;
+  }
   const list = candidates(ui);
   if (!list.length) return false;
-  if (focused && !list.includes(focused)) setFocus(null);
+  // the screen redrew itself (the Locker after a +, say): keep the highlight on the same button
+  if (focused && !list.includes(focused)) {
+    const again = relocate(list);
+    focused.classList.remove('padfocus');
+    focused = null;
+    if (again) setFocus(again);
+  }
   if (!focused && usingPad) setFocus(defaultFocus(list));
   const dir = menuDir();
   if (dir) {
@@ -118,4 +169,6 @@ export function padNav(ui: HTMLElement, escBack: boolean): boolean {
 
 export function clearPadFocus(): void {
   setFocus(null);
+  focusKey = '';
+  focusRect = null;
 }
