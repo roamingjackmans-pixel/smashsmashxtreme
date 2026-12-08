@@ -72,13 +72,43 @@ describe('rails', () => {
       expect(r.vy).toBeGreaterThan(8);
     });
 
-  it('holding jump from the hop on does not throw you off when you let go', () => {
-    const { r, step } = onRail();
-    r.jumpWas = true;
-    r.charge = 0;
-    step({ jump: true }, 20);
-    step({}, 5);
+  it('a quick press that hops you on, let go at once, leaves you grinding', () => {
+    const { sim, r, step } = one();
+    const T = sim.track;
+    const rl = T.rails.find((x) => !x.sky && x.s1 - x.s0 > 70)!;
+    // beside the rail, just past its start, and a tap of jump
+    r.s = rl.s0 + 8;
+    r.x = T.railX(rl, r.s) + 0.8;
+    r.y = T.groundY(r.s, r.x);
+    r.v = 20;
+    for (let i = 0; i < 6 && r.grind < 0; i++) step({ jump: true });
     expect(r.grind).toBeGreaterThanOrEqual(0);
+    step({}, 20);
+    expect(r.grind).toBeGreaterThanOrEqual(0);
+  });
+
+  it('crouched and wound up riding onto a rail: still crouched on it until you let go, then off flipping', () => {
+    const { sim, r, step } = one();
+    const T = sim.track;
+    const rl = T.rails.find((x) => !x.sky && x.s1 - x.s0 > 70)!;
+    r.s = rl.s0 - 14;
+    r.x = T.railX(rl, rl.s0);
+    r.y = T.groundY(r.s, r.x);
+    r.v = 20;
+    r.head = 0;
+    // crouch and wind a back flip on the way in (a spin wind-up still turns you a little)
+    for (let i = 0; i < 90 && r.grind < 0; i++) step({ jump: true, up: -1 });
+    expect(r.grind).toBeGreaterThanOrEqual(0);
+    expect(r.charge).toBeGreaterThan(0.3);
+    // still holding: grinding, crouched
+    step({ jump: true, up: -1 }, 20);
+    expect(r.grind).toBeGreaterThanOrEqual(0);
+    expect(r.charge).toBeGreaterThan(0.9);
+    // let go: off the rail, already flipping that way
+    step({}, 1);
+    expect(r.grind).toBe(-1);
+    expect(r.chamber).toBe(2);
+    expect(r.chDir).toBe(-1);
   });
 
   it('riding off the end without jumping drops you to the snow, no launch', () => {

@@ -582,7 +582,8 @@ export class RiderModel {
     if (p.tuck) crouch += 0.5;
     if (p.crouch > 0.02) crouch = 0.45 + p.crouch * 0.75;
     if (air) crouch = p.flipping ? 0.95 : 0.5;
-    if (p.grinding) crouch = 0.45;
+    // on a rail: a steady boardslide crouch, or wound right down like on the snow when chambering a jump off it
+    if (p.grinding) crouch = p.crouch > 0.02 ? 0.45 + p.crouch * 0.75 : 0.45;
     // crouch is a spring (so it overshoots a little after a landing)
     this.crouchV += ((crouch - this.crouchX) * 160 - this.crouchV * 15) * Math.min(dt, 0.05);
     this.crouchX = Math.max(0, Math.min(1.35, this.crouchX + this.crouchV * Math.min(dt, 0.05)));
@@ -665,12 +666,15 @@ export class RiderModel {
         T.aRx -= chS * 0.5 * w;
       }
       if (p.grinding) {
-        T.aLx = T.aRx = -0.2;
-        T.aLz = -1.35 + Math.sin(t * 6) * 0.25;
-        T.aRz = 1.35 + Math.sin(t * 6 + 2) * 0.25;
-        T.fL = T.fR = -0.2;
+        // arms out for balance, unless winding up a jump off the rail (then the wind-up pose above shows)
+        if (p.crouch <= 0.02) {
+          T.aLx = T.aRx = -0.2;
+          T.aLz = -1.35 + Math.sin(t * 6) * 0.25;
+          T.aRz = 1.35 + Math.sin(t * 6 + 2) * 0.25;
+          T.fL = T.fR = -0.2;
+        }
         T.roll = Math.sin(t * 4.3) * 0.08 - lean * 0.1;
-        T.hY = ski ? -1.1 : -1.2;
+        T.hY = (ski ? -1.1 : -1.2) + (p.crouch > 0.02 ? chS * 0.4 : 0);
       }
     } else {
       // in the air: arms out for balance, pulled in tight to spin, hugging the knees to flip

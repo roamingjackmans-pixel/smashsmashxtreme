@@ -27,20 +27,20 @@ export const noInput = (): Input => ({ steer: 0, up: 0, jump: false, grabs: 0, b
 
 export type ItemKind = 'snowball' | 'mine' | 'avalanche' | 'yeti' | 'rocket' | 'shield' | 'blizzard' | 'rampage' | 'comet' | 'penguins' | 'moon' | 'portal' | 'decoy' | 'magnet';
 export const ITEM_INFO: Record<ItemKind, { name: string; icon: string; tip: string }> = {
-  snowball: { name: 'Snowball x3', icon: 'â„ï¸', tip: 'Fires forward and homes in a little' },
-  mine: { name: 'Ice Patch', icon: 'ðŸ§Š', tip: 'Drops behind you' },
-  avalanche: { name: 'Avalanche', icon: 'â›„', tip: 'A giant snowball rolls down the whole course' },
-  yeti: { name: 'Yeti Call', icon: 'ðŸ¦', tip: 'A yeti jumps the leader' },
-  rocket: { name: 'Rocket', icon: 'ðŸš€', tip: 'A huge burst of speed' },
-  shield: { name: 'Bubble', icon: 'ðŸ«§', tip: 'Blocks the next hit' },
-  blizzard: { name: 'Blizzard', icon: 'ðŸŒ¨ï¸', tip: 'Whites out and slows everyone ahead' },
-  rampage: { name: 'Yeti Rampage', icon: 'ðŸ¦¶', tip: 'Last place only: become a giant yeti and flatten everyone at 150 km/h' },
-  comet: { name: 'Frost Comet', icon: 'â˜„ï¸', tip: 'Arcs over everyone and lands on whoever is in 1st' },
-  penguins: { name: 'Penguin Parade', icon: 'ðŸ§', tip: 'A line of penguins waddles across the trail ahead' },
-  moon: { name: 'Moon Boots', icon: 'ðŸŒ™', tip: 'Low gravity: huge air for a while' },
-  portal: { name: 'Snow Portal', icon: 'ðŸŒ€', tip: 'Last place only: swap places with a random rider ahead of you' },
-  decoy: { name: 'Decoy Gem', icon: 'ðŸŽ', tip: 'Leaders only: a fake mystery gem dropped behind you' },
-  magnet: { name: 'Snow Magnet', icon: 'ðŸ§²', tip: 'Drags you up to the rider ahead' },
+  snowball: { name: 'Snowball x3', icon: '❄️', tip: 'Fires forward and homes in a little' },
+  mine: { name: 'Ice Patch', icon: '🧊', tip: 'Drops behind you' },
+  avalanche: { name: 'Avalanche', icon: '⛄', tip: 'A giant snowball rolls down the whole course' },
+  yeti: { name: 'Yeti Call', icon: '🦍', tip: 'A yeti jumps the leader' },
+  rocket: { name: 'Rocket', icon: '🚀', tip: 'A huge burst of speed' },
+  shield: { name: 'Bubble', icon: '🫧', tip: 'Blocks the next hit' },
+  blizzard: { name: 'Blizzard', icon: '🌨️', tip: 'Whites out and slows everyone ahead' },
+  rampage: { name: 'Yeti Rampage', icon: '🦶', tip: 'Last place only: become a giant yeti and flatten everyone at 150 km/h' },
+  comet: { name: 'Frost Comet', icon: '☄️', tip: 'Arcs over everyone and lands on whoever is in 1st' },
+  penguins: { name: 'Penguin Parade', icon: '🐧', tip: 'A line of penguins waddles across the trail ahead' },
+  moon: { name: 'Moon Boots', icon: '🌙', tip: 'Low gravity: huge air for a while' },
+  portal: { name: 'Snow Portal', icon: '🌀', tip: 'Last place only: swap places with a random rider ahead of you' },
+  decoy: { name: 'Decoy Gem', icon: '🎁', tip: 'Leaders only: a fake mystery gem dropped behind you' },
+  magnet: { name: 'Snow Magnet', icon: '🧲', tip: 'Drags you up to the rider ahead' },
 };
 
 export interface RState {
@@ -891,10 +891,10 @@ export class Sim {
         r.grind = i;
         r.grindT = 0;
         r.grounded = false;
-        // the crouch that hopped you on is spent: to chamber off the rail, press jump again on it
-        r.charge = 0;
-        r.chSpin = r.chFlip = 0;
+        // still crouched (wound up) from the snow: you stay crouched on the rail until you let go, and pop off with it.
+        // Coming down on a rail from the air there is no crouch (landing took it).
         r.jumpWas = true;
+        if (!fromGround) r.charge = r.chSpin = r.chFlip = 0;
         r.x = rx;
         r.y = ry;
         r.head = T.railHead(rl, r.s);
@@ -927,7 +927,13 @@ export class Sim {
       r.chFlip += (inp.up - r.chFlip) * Math.min(1, dt * 7);
       r.lean += (inp.steer * 0.6 - r.lean) * Math.min(1, dt * 7);
     } else r.lean = Math.sin(this.t * 9) * 0.25 + inp.steer * 0.5;
-    const released = !inp.jump && r.jumpWas && r.charge > 0;
+    let released = !inp.jump && r.jumpWas && r.charge > 0;
+    // a quick press that hopped you onto the rail, let go straight away and not wound: you stay on and grind
+    if (released && r.grindT < 0.25 && Math.max(Math.abs(r.chSpin), Math.abs(r.chFlip)) < 0.5) {
+      released = false;
+      r.charge = 0;
+      r.chSpin = r.chFlip = 0;
+    }
     const off = r.s >= rl.s1 || released;
     r.jumpWas = inp.jump;
     if (off) {
