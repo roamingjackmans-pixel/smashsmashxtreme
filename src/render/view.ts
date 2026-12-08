@@ -1,0 +1,511 @@
+// The one WebGL renderer: draws a Sim (riders, items, effects) with a chase camera, or the Locker showroom.
+import * as THREE from 'three';
+import { riderById } from '../data/riders';
+import type { RState, Sim } from '../game/sim';
+import { buildWorld, type WorldBits } from './world';
+import { mat, RiderModel } from './riderModel';
+
+const tmp = { x: 0, y: 0, z: 0 };
+const V = new THREE.Vector3();
+const V2 = new THREE.Vector3();
+
+class Particles {
+  pts: THREE.Points;
+  pos: Float32Array;
+  vel: Float32Array;
+  life: Float32Array;
+  col: Float32Array;
+  n: number;
+  next = 0;
+  constructor(n: number, size: number, additive: boolean) {
+    this.n = n;
+    this.pos = new Float32Array(n * 3).fill(-99999);
+    this.vel = new Float32Array(n * 3);
+    this.life = new Float32Array(n);
+    this.col = new Float32Array(n * 3).fill(1);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
+    this.pts = new THREE.Points(g, new THREE.PointsMaterial({ size, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, map: dotTex() }));
+    this.pts.frustumCulled = false;
+  }
+  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, c: THREE.Color): void {
+    const i = this.next;
+    this.next = (this.next + 1) % this.n;
+    this.pos.set([x, y, z], i * 3);
+    this.vel.set([vx, vy, vz], i * 3);
+    this.col.set([c.r, c.g, c.b], i * 3);
+    this.life[i] = life;
+  }
+  update(dt: number, grav: number): void {
+    for (let i = 0; i < this.n; i++) {
+      if (this.life[i] <= 0) continue;
+      this.life[i] -= dt;
+      const k = i * 3;
+      if (this.life[i] <= 0) {
+        this.pos[k + 1] = -99999;
+        continue;
+      }
+      this.vel[k + 1] -= grav * dt;
+      this.pos[k] += this.vel[k] * dt;
+      this.pos[k + 1] += this.vel[k + 1] * dt;
+      this.pos[k + 2] += this.vel[k + 2] * dt;
+    }
+    this.pts.geometry.attributes.position.needsUpdate = true;
+    this.pts.geometry.attributes.color.needsUpdate = true;
+  }
+}
+let dot: THREE.Texture | null = null;
+function dotTex(): THREE.Texture {
+  if (dot) return dot;
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.5, 'rgba(255,255,255,0.6)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 32, 32);
+  dot = new THREE.CanvasTexture(c);
+  return dot;
+}
+
+interface RiderView {
+  model: RiderModel;
+  shadow: THREE.Mesh;
+  bubble: THREE.Mesh;
+  tag: THREE.Sprite | null;
+  key: string;
+}
+
+export class View {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(70, 1, 0.3, 4000);
+  sun: THREE.DirectionalLight;
+  hemi: THREE.HemisphereLight;
+  world: WorldBits | null = null;
+  sim: Sim | null = null;
+  riders: RiderView[] = [];
+  projMeshes = new Map<number, THREE.Object3D>();
+  spray = new Particles(700, 0.32, false);
+  sparks = new Particles(400, 0.7, true);
+  fall: THREE.Points | null = null;
+  camS = 0;
+  camX = 0;
+  camY = 0;
+  shake = 0;
+  follow = 0;
+  /** 0 = chase, 1 = wide attract-mode orbit */
+  attract = false;
+  showroom: THREE.Group | null = null;
+  showModel: RiderModel | null = null;
+  scale = 1;
+  private frameTimes: number[] = [];
+  private t = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.sun = new THREE.DirectionalLight(0xffffff, 1.7);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 0.85);
+    this.scene.add(this.sun, this.hemi, this.sun.target);
+    this.scene.add(this.spray.pts, this.sparks.pts);
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  resize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1) * this.scale);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** drop the pixel ratio when frames run long; raise it again when there is room */
+  adapt(frameMs: number): void {
+    this.frameTimes.push(frameMs);
+    if (this.frameTimes.length < 90) return;
+    const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
+    this.frameTimes.length = 0;
+    const old = this.scale;
+    if (avg > 21 && this.scale > 0.55) this.scale = Math.max(0.55, this.scale - 0.15);
+    else if (avg < 14 && this.scale < 1) this.scale = Math.min(1, this.scale + 0.1);
+    if (old !== this.scale) this.resize();
+  }
+
+  clear(): void {
+    if (this.world) {
+      this.scene.remove(this.world.group, this.world.skyGroup);
+      this.world.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry && !(m.geometry as unknown as { shared?: boolean }).shared) m.geometry.dispose?.();
+      });
+    }
+    for (const r of this.riders) {
+      r.model.dispose();
+      r.shadow.removeFromParent();
+      r.bubble.removeFromParent();
+      r.tag?.removeFromParent();
+    }
+    this.riders = [];
+    for (const m of this.projMeshes.values()) m.removeFromParent();
+    this.projMeshes.clear();
+    if (this.fall) this.scene.remove(this.fall);
+    this.fall = null;
+    if (this.showroom) this.scene.remove(this.showroom);
+    this.showroom = null;
+    this.world = null;
+    this.sim = null;
+  }
+
+  load(sim: Sim, followIdx: number, names: boolean): void {
+    this.clear();
+    this.sim = sim;
+    this.follow = followIdx;
+    const th = sim.course.theme;
+    this.world = buildWorld(sim.track, th);
+    this.scene.add(this.world.group, this.world.skyGroup);
+    this.scene.fog = new THREE.Fog(th.fog, th.fogNear, th.fogFar);
+    this.scene.background = new THREE.Color(th.fog);
+    this.sun.color.set(th.sun);
+    this.sun.position.set(...th.sunDir).multiplyScalar(100);
+    this.hemi.color.set(th.ambient);
+    this.hemi.groundColor.set(th.snowShade);
+    for (const r of sim.riders) {
+      const model = new RiderModel(r.rider, r.outfit, r.gear);
+      this.scene.add(model.root);
+      const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.9, 12), new THREE.MeshBasicMaterial({ color: 0x000022, transparent: true, opacity: 0.25, depthWrite: false }));
+      shadow.rotation.x = -Math.PI / 2;
+      this.scene.add(shadow);
+      const bubble = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x7fe9ff, transparent: true, opacity: 0.28, depthWrite: false }));
+      bubble.visible = false;
+      this.scene.add(bubble);
+      let tag: THREE.Sprite | null = null;
+      if (names && r.idx !== followIdx) {
+        tag = nameTag(r.name, r.human ? '#ffe14d' : '#ffffff');
+        this.scene.add(tag);
+      }
+      this.riders.push({ model, shadow, bubble, tag, key: `${r.riderId}:${r.outfit}:${r.gear}` });
+    }
+    // falling snow (or embers) around the camera
+    const n = th.embers ? 500 : Math.round(1400 * th.snowfall);
+    if (n > 0) {
+      const p = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) p.set([(Math.random() - 0.5) * 80, Math.random() * 40, (Math.random() - 0.5) * 80], i * 3);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+      this.fall = new THREE.Points(g, new THREE.PointsMaterial({ color: th.embers ? 0xff7a1a : 0xffffff, size: th.embers ? 0.35 : 0.25, transparent: true, opacity: 0.85, map: dotTex(), depthWrite: false, blending: th.embers ? THREE.AdditiveBlending : THREE.NormalBlending }));
+      this.fall.frustumCulled = false;
+      this.scene.add(this.fall);
+    }
+    const f = sim.riders[followIdx];
+    if (f) {
+      this.camS = f.s - 8;
+      this.camX = f.x;
+      this.camY = sim.track.groundY(this.camS, this.camX) + 3;
+    }
+  }
+
+  kick(amount: number): void {
+    this.shake = Math.max(this.shake, amount);
+  }
+
+  burst(r: RState, color: number, n: number): void {
+    if (!this.sim) return;
+    this.sim.track.world(r.s, r.x, r.y + 1, tmp);
+    const c = new THREE.Color(color);
+    for (let i = 0; i < n; i++) this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 10, Math.random() * 8, (Math.random() - 0.5) * 10, 0.6 + Math.random() * 0.6, c);
+  }
+
+  render(dt: number): void {
+    this.t += dt;
+    const sim = this.sim;
+    if (this.showroom) {
+      this.renderShowroom(dt);
+      return;
+    }
+    if (!sim || !this.world) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    const T = sim.track;
+    const th = sim.course.theme;
+    for (const f of this.world.animated) f(this.t);
+    const snowC = new THREE.Color(th.snow);
+    const boostC = new THREE.Color(th.accent2);
+    // riders
+    sim.riders.forEach((r, i) => {
+      const rv = this.riders[i];
+      if (!rv) return;
+      const m = rv.model;
+      T.world(r.s, r.x, r.y, tmp);
+      m.root.position.set(tmp.x, tmp.y, tmp.z);
+      const yaw = T.yawAt(r.s) - r.head;
+      const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(r.s)) : Math.atan(T.gradeAt(r.s)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
+      m.root.rotation.set(pitch, yaw, 0, 'YXZ');
+      const uber = r.uber >= 0 ? r.rider.ubers[r.uber] : null;
+      m.pose(
+        {
+          grounded: r.grounded,
+          crouch: r.charge,
+          lean: r.lean,
+          tuck: r.grounded && r.v > 20 && Math.abs(r.lean) < 0.2 && !r.boosting,
+          spin: r.spin,
+          flip: r.flip,
+          grab: r.grab,
+          uber,
+          uberT: r.uberT,
+          tumble: r.tumble,
+          crashing: r.crash > 0,
+          grinding: r.grind >= 0,
+          boosting: r.boosting || r.rocket > 0,
+          t: this.t,
+        },
+        dt,
+      );
+      // spinout: the whole rider whirls
+      if (r.spinout > 0) m.root.rotation.y += r.spinout * 9;
+      const gy = T.groundY(r.s, r.x);
+      T.world(r.s, r.x, gy + 0.05, tmp);
+      rv.shadow.position.set(tmp.x, tmp.y, tmp.z);
+      const hgt = Math.max(0, r.y - gy);
+      rv.shadow.scale.setScalar(Math.max(0.3, 1 - hgt * 0.06));
+      (rv.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.05, 0.3 - hgt * 0.02);
+      rv.bubble.visible = r.shield > 0;
+      if (rv.bubble.visible) rv.bubble.position.set(m.root.position.x, m.root.position.y + 0.9, m.root.position.z);
+      if (rv.tag) {
+        rv.tag.position.set(m.root.position.x, m.root.position.y + 2.4, m.root.position.z);
+        rv.tag.visible = this.camera.position.distanceToSquared(m.root.position) > 64;
+      }
+      // snow spray off the edges when carving fast; sparks off rails; boost flames
+      if ((r.grounded && r.v > 8 && r.crash <= 0) || r.crash > 0) {
+        const k = Math.random() < 0.5 ? 0 : Math.min(2, Math.floor(r.v / 14 + Math.abs(r.lean) * 1.5 + (r.crash > 0 ? 2 : 0)));
+        for (let j = 0; j < k; j++) {
+          T.world(r.s - 0.6, r.x + (Math.random() - 0.5) * 0.8, gy + 0.1, tmp);
+          const side = -Math.sign(r.lean || 1);
+          this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 3 + side * Math.abs(r.lean) * 4 * Math.cos(yaw), 1.5 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.3 + Math.random() * 0.3, snowC);
+        }
+      }
+      if (r.grind >= 0 && Math.random() < 0.8) {
+        T.world(r.s, r.x, r.y, tmp);
+        this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.35, new THREE.Color(0xffd24a));
+      }
+      if (r.boosting || r.rocket > 0 || r.xtreme) {
+        const c = r.rocket > 0 ? new THREE.Color(0xff7a1a) : r.xtreme ? new THREE.Color().setHSL((this.t * 0.6 + i * 0.1) % 1, 1, 0.6) : boostC;
+        for (let j = 0; j < (r.boosting || r.rocket > 0 ? 2 : 1); j++) {
+          T.world(r.s - 0.8, r.x + (Math.random() - 0.5) * 0.5, r.y + 0.4 + Math.random() * 0.8, tmp);
+          this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.45, c);
+        }
+      }
+    });
+    // item boxes spin and vanish while taken
+    for (const b of this.world.boxes) {
+      b.mesh.visible = sim.boxTaken[b.bi][b.k] <= sim.t;
+      b.mesh.rotation.set(this.t * 0.7, this.t * 1.3 + b.k, 0);
+    }
+    this.drawProjectiles(sim);
+    this.spray.update(dt, 9);
+    this.sparks.update(dt, 4);
+    this.updateCamera(dt);
+    if (this.fall) {
+      const p = this.fall.geometry.attributes.position as THREE.BufferAttribute;
+      const a = p.array as Float32Array;
+      const cp = this.camera.position;
+      const emb = th.embers ? -1 : 1;
+      for (let i = 0; i < p.count; i++) {
+        const k = i * 3;
+        a[k + 1] -= dt * (emb > 0 ? 3 : -2.5);
+        a[k] += Math.sin(this.t + i) * dt * 0.8;
+        if (a[k + 1] < cp.y - 15 || a[k + 1] > cp.y + 30) {
+          a[k] = cp.x + (Math.random() - 0.5) * 80;
+          a[k + 1] = emb > 0 ? cp.y + 25 : cp.y - 12;
+          a[k + 2] = cp.z + (Math.random() - 0.5) * 80;
+        }
+        if (Math.abs(a[k] - cp.x) > 45) a[k] = cp.x + (Math.random() - 0.5) * 80;
+        if (Math.abs(a[k + 2] - cp.z) > 45) a[k + 2] = cp.z + (Math.random() - 0.5) * 80;
+      }
+      p.needsUpdate = true;
+    }
+    this.world.skyGroup.position.copy(this.camera.position);
+    // the sun's light follows the camera so the riders are always lit the same
+    this.sun.target.position.copy(this.camera.position);
+    this.sun.position.copy(this.camera.position).add(V.set(...th.sunDir).multiplyScalar(100));
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private drawProjectiles(sim: Sim): void {
+    const T = sim.track;
+    const live = new Set<number>();
+    for (const p of sim.projs) {
+      live.add(p.id);
+      let m = this.projMeshes.get(p.id);
+      if (!m) {
+        if (p.kind === 'snowball') m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 1), mat(0xffffff, 0.3));
+        else if (p.kind === 'mine') m = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.6, 0.15, 8), new THREE.MeshLambertMaterial({ color: 0x9fe8ff, emissive: 0x3fb8ff, emissiveIntensity: 0.6, transparent: true, opacity: 0.85 }));
+        else if (p.kind === 'avalanche') m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), mat(0xf2f7ff));
+        else m = yetiModel();
+        this.scene.add(m);
+        this.projMeshes.set(p.id, m);
+      }
+      T.world(p.s, p.x, p.y, tmp);
+      m.position.set(tmp.x, tmp.y, tmp.z);
+      if (p.kind === 'avalanche') {
+        m.scale.setScalar(p.r);
+        m.rotation.x += 0.15;
+        if (Math.random() < 0.7) this.spray.spawn(tmp.x, tmp.y - p.r, tmp.z, (Math.random() - 0.5) * 8, 4 + Math.random() * 4, (Math.random() - 0.5) * 8, 0.8, new THREE.Color(0xffffff));
+      } else if (p.kind === 'yeti') {
+        // leaps in from the side
+        const k = Math.max(0, Math.min(1, 1 - p.ttl / 1.6));
+        const side = T.wAt(p.s) + 6;
+        T.world(p.s + 3, p.x + (1 - k) * side * (p.x > 0 ? -1 : 1), p.y + Math.sin(k * Math.PI) * 6, tmp);
+        m.position.set(tmp.x, tmp.y, tmp.z);
+        m.rotation.y = T.yawAt(p.s) + Math.PI;
+      } else if (p.kind === 'snowball') m.rotation.x += 0.3;
+      else m.rotation.y = T.yawAt(p.s);
+    }
+    for (const [id, m] of this.projMeshes) {
+      if (!live.has(id)) {
+        m.removeFromParent();
+        this.projMeshes.delete(id);
+      }
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    const sim = this.sim!;
+    const T = sim.track;
+    const r = sim.riders[this.follow];
+    if (!r) return;
+    const cam = this.camera;
+    if (this.attract) {
+      // orbit slowly around the lead rider
+      const a = this.t * 0.25;
+      T.world(r.s, r.x, r.y, tmp);
+      V.set(tmp.x, tmp.y + 1, tmp.z);
+      cam.position.set(V.x + Math.sin(a) * 11, V.y + 4 + Math.sin(this.t * 0.4) * 2, V.z + Math.cos(a) * 11);
+      cam.lookAt(V);
+      cam.fov = 60;
+      cam.updateProjectionMatrix();
+      return;
+    }
+    const k = Math.min(1, dt * 6);
+    const back = 5.6 + Math.min(3, r.v * 0.06);
+    const targetS = r.s - back;
+    this.camS += (targetS - this.camS) * Math.min(1, dt * 10);
+    this.camX += (r.x * 0.85 - this.camX) * k;
+    const gy = T.groundY(this.camS, this.camX);
+    const wantY = Math.max(gy + 2.3, r.y + 2.1 - (r.grounded ? 0 : Math.min(2, (r.y - T.groundY(r.s, r.x)) * 0.3)));
+    this.camY += (wantY - this.camY) * Math.min(1, dt * (r.grounded ? 8 : 4));
+    T.world(this.camS, this.camX, this.camY, tmp);
+    cam.position.set(tmp.x, tmp.y, tmp.z);
+    if (this.shake > 0) {
+      cam.position.x += (Math.random() - 0.5) * this.shake;
+      cam.position.y += (Math.random() - 0.5) * this.shake;
+      this.shake = Math.max(0, this.shake - dt * 2.5);
+    }
+    T.world(r.s + 7, r.x, r.y + 0.6, tmp);
+    V2.set(tmp.x, tmp.y, tmp.z);
+    cam.lookAt(V2);
+    const fov = 66 + Math.min(18, Math.max(0, r.v - 18) * 0.7) + (r.boosting || r.rocket > 0 ? 6 : 0);
+    cam.fov += (fov - cam.fov) * Math.min(1, dt * 3);
+    cam.updateProjectionMatrix();
+  }
+
+  // ------------------------------------------------------------------ the Locker / rider select turntable
+
+  showRider(riderId: string, outfit: number, gear: string, accent = 0xff3b6b): void {
+    if (!this.showroom) {
+      this.clear();
+      const g = new THREE.Group();
+      const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.3, 24), mat(0xf2f6ff));
+      floor.position.y = -0.15;
+      g.add(floor);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.06, 6, 40), mat(accent, 0.8));
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+      for (let i = 0; i < 16; i++) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8 + Math.random() * 14, 0.6), mat(i % 2 ? 0x1a2a5a : 0x2a1a5a));
+        const a = (i / 16) * Math.PI * 2;
+        b.position.set(Math.sin(a) * 14, 0, Math.cos(a) * 14);
+        g.add(b);
+      }
+      this.scene.add(g);
+      this.scene.fog = new THREE.Fog(0x0b1030, 10, 40);
+      this.scene.background = new THREE.Color(0x0b1030);
+      this.hemi.color.set(0xbfd4ff);
+      this.hemi.groundColor.set(0x334);
+      this.sun.color.set(0xffffff);
+      this.sun.position.set(3, 6, 5);
+      this.sun.target.position.set(0, 0, 0);
+      this.showroom = g;
+    }
+    if (this.showModel) this.showModel.dispose();
+    const r = riderById(riderId);
+    this.showModel = new RiderModel(r, outfit, gear);
+    this.showroom.add(this.showModel.root);
+  }
+
+  private renderShowroom(dt: number): void {
+    const m = this.showModel;
+    const cam = this.camera;
+    const wide = innerWidth / innerHeight > 1.2;
+    cam.position.set(wide ? -1.5 : 0, 1.3, 5.6);
+    cam.lookAt(wide ? -1.5 : 0, wide ? 0.35 : 0.1, 0);
+    cam.fov = 50;
+    cam.updateProjectionMatrix();
+    if (m) {
+      m.root.rotation.y = this.t * 0.6;
+      const tr = Math.sin(this.t * 0.8);
+      m.pose({ grounded: true, crouch: 0.2 + Math.max(0, tr) * 0.2, lean: Math.sin(this.t * 1.3) * 0.4, tuck: false, spin: 0, flip: 0, grab: 0, uber: null, uberT: 0, tumble: 0, crashing: false, grinding: false, boosting: false, t: this.t }, dt);
+      m.root.position.y = 0.02;
+    }
+    this.renderer.render(this.scene, cam);
+  }
+}
+
+function nameTag(text: string, color: string): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  g.font = 'italic 900 34px "Arial Black", Impact, sans-serif';
+  g.textAlign = 'center';
+  g.lineWidth = 6;
+  g.strokeStyle = 'rgba(0,0,0,0.75)';
+  g.strokeText(text.slice(0, 14), 128, 44);
+  g.fillStyle = color;
+  g.fillText(text.slice(0, 14), 128, 44);
+  const t = new THREE.CanvasTexture(c);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  s.scale.set(1.5, 0.375, 1);
+  return s;
+}
+
+function yetiModel(): THREE.Group {
+  const g = new THREE.Group();
+  const fur = 0xeef4ff;
+  const body = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4, 0), mat(fur));
+  body.scale.set(1, 1.3, 0.9);
+  body.position.y = 1.8;
+  const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7, 0), mat(fur));
+  head.position.y = 3.5;
+  const face = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.5, 0.2), mat(0x6a8fb5));
+  face.position.set(0, 3.4, 0.6);
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.05), mat(0xff2020, 1));
+  eyeL.position.set(-0.2, 3.5, 0.72);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.2;
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.8, 0.5), mat(fur));
+  armL.position.set(-1.5, 2.6, 0.3);
+  armL.rotation.z = -2.4;
+  const armR = armL.clone();
+  armR.position.x = 1.5;
+  armR.rotation.z = 2.4;
+  g.add(body, head, face, eyeL, eyeR, armL, armR);
+  return g;
+}

@@ -1,0 +1,971 @@
+// Smash Smash Xtreme: screens, the World Circuit, Quick Race, Online, the Locker and the Trick Book, and the loop.
+import { audioInit, playMusic, quietRide, rideSound, say, setVolumes, settings, sfx } from './audio';
+import { COURSES, courseById, type EventKind } from './data/courses';
+import { gearById, gearFor, GEAR } from './data/gear';
+import { RIDERS, riderById, STAT_KEYS, STAT_NAMES } from './data/riders';
+import { bookFor } from './data/tricks';
+import { botInput } from './game/bot';
+import { ITEM_INFO, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
+import { endFrame, readInput, touch, wasPressed } from './input';
+import { account, forgot, onAccount, resetPassword, restore, signIn, signOut } from './net/api';
+import { interpolateRemote, Online, type Result, type StartMsg } from './net/online';
+import { View } from './render/view';
+import { bookPct, courseUnlocked, gearUnlocked, loadout, outfitUnlocked, profile, riderGolds, riderUnlocked, save, totalGolds } from './save';
+import { fmtTime, Hud } from './ui/hud';
+
+const canvas = document.getElementById('gl') as HTMLCanvasElement;
+const ui = document.getElementById('ui') as HTMLDivElement;
+const view = new View(canvas);
+const hud = new Hud(ui);
+hud.show(false);
+const online = new Online();
+const isTouch = 'ontouchstart' in window && navigator.maxTouchPoints > 0;
+const params = new URLSearchParams(location.search);
+/** dev and card clips: a bot rides for you */
+const autopilot = params.has('autopilot');
+
+settings.music = profile.settings.music;
+settings.sfx = profile.settings.sfx;
+settings.voice = profile.settings.voice;
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+const medalName = ['', 'Bronze', 'Silver', 'Gold'];
+
+// ------------------------------------------------------------------ screens
+
+let screenEl: HTMLDivElement | null = null;
+const topRight = document.createElement('div');
+topRight.className = 'topright';
+ui.appendChild(topRight);
+const ver = document.createElement('div');
+ver.className = 'ver';
+ver.textContent = `v${__GAME_VERSION__}`;
+ui.appendChild(ver);
+
+function drawTopRight(): void {
+  const golds = totalGolds();
+  topRight.innerHTML = `<span class="chip">🥇 ${golds} gold${golds === 1 ? '' : 's'}</span>` + (account.user ? `<span class="chip click" data-acct>👤 ${esc(account.user.name)}</span>` : `<span class="chip click" data-acct>Sign in</span>`);
+  topRight.querySelector('[data-acct]')!.addEventListener('click', () => {
+    sfx.click();
+    accountModal();
+  });
+}
+onAccount(drawTopRight);
+
+function screen(html: string, dim = true): HTMLDivElement {
+  screenEl?.remove();
+  const d = document.createElement('div');
+  d.className = 'screen' + (dim ? ' dim' : '');
+  d.innerHTML = html;
+  ui.insertBefore(d, topRight);
+  screenEl = d;
+  topRight.style.display = '';
+  ver.style.display = '';
+  drawTopRight();
+  d.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => sfx.click()));
+  return d;
+}
+function closeScreen(): void {
+  screenEl?.remove();
+  screenEl = null;
+}
+function on(root: HTMLElement, sel: string, f: (el: HTMLElement) => void): void {
+  root.querySelectorAll<HTMLElement>(sel).forEach((el) => el.addEventListener('click', () => f(el)));
+}
+
+// ------------------------------------------------------------------ attract mode behind the menus
+
+let attract: Sim | null = null;
+let attractCourse = 0;
+function startAttract(): void {
+  const c = COURSES[attractCourse++ % COURSES.length];
+  const picks = [...RIDERS].sort(() => Math.random() - 0.5).slice(0, 6);
+  attract = new Sim(c, 'race', true, picks.map((r) => ({ riderId: r.id, name: r.name, outfit: Math.floor(Math.random() * 4), gear: gearFor(r.discipline)[3].id, local: true, human: false, bot: true, skill: 0.7 + Math.random() * 0.3 })), Math.random() * 1e9);
+  attract.countdown = 0;
+  view.load(attract, 0, false);
+}
+
+// ------------------------------------------------------------------ title
+
+function title(): void {
+  race = null;
+  hud.show(false);
+  touchEl?.remove();
+  quietRide();
+  if (!attract) startAttract();
+  else if (!view.sim) view.load(attract, 0, false);
+  playMusic(3);
+  const d = screen(`
+    <div class="logo"><div class="a">Smash Smash</div><div class="b">XTREME</div><div class="tag">Big air · Uber tricks · No brakes</div></div>
+    <div class="menu">
+      <button class="btn" data-go="circuit"><span>World Circuit<small>Win gold medals with every rider. Unlock boards, skis, outfits and riders.</small></span></button>
+      <button class="btn" data-go="quick"><span>Quick Race<small>Any course, Race or Showoff, items on or off.</small></span></button>
+      <button class="btn alt" data-go="online"><span>Play Online<small>You, your friends and bots. Race or Showoff with items.</small></span></button>
+      <div class="row" style="gap:8px">
+        <button class="btn ghost" style="flex:1" data-go="locker"><span>Locker</span></button>
+        <button class="btn ghost" style="flex:1" data-go="book"><span>Trick Book</span></button>
+      </div>
+      <div class="row" style="gap:8px">
+        <button class="btn ghost" style="flex:1" data-go="how"><span>How to Play</span></button>
+        <button class="btn ghost" style="flex:1" data-go="settings"><span>Settings</span></button>
+      </div>
+    </div>`);
+  on(d, '[data-go]', (b) => {
+    audioInit();
+    const g = b.dataset.go;
+    if (g === 'circuit') pickRider((id) => circuit(id), 'World Circuit');
+    else if (g === 'quick') pickRider((id) => quickPick(id), 'Quick Race');
+    else if (g === 'online') onlineMenu();
+    else if (g === 'locker') pickRider((id) => locker(id, () => title()), 'Locker');
+    else if (g === 'book') trickBook(profile.rider);
+    else if (g === 'how') howTo();
+    else settingsScreen();
+  });
+}
+
+// ------------------------------------------------------------------ rider select (with the 3D showroom)
+
+function pickRider(next: (id: string) => void, heading: string, back: () => void = title): void {
+  let sel = riderUnlocked(profile.rider) ? profile.rider : 'roxy';
+  const d = screen(`
+    <button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">${esc(heading)}: <em>pick a rider</em></div>
+    <div class="split"><div class="panel" id="rinfo"></div><div class="spacer"></div></div>
+    <div class="riders" id="rgrid" style="margin-top:12px"></div>
+    <div class="row" style="margin-top:12px"><button class="btn" data-ride><span>Ride ▶</span></button><button class="btn ghost" data-lock><span>Locker</span></button></div>`, false);
+  const draw = () => {
+    const r = riderById(sel);
+    const lo = loadout(sel);
+    const g = gearById(lo.gear);
+    view.showRider(sel, lo.outfit, lo.gear);
+    d.querySelector('#rgrid')!.innerHTML = RIDERS.map((x) => {
+      const lock = !riderUnlocked(x.id);
+      return `<div class="rcard ${x.id === sel ? 'sel' : ''} ${lock ? 'lock' : ''}" data-r="${x.id}"><div><span class="sw" style="background:${hex(x.outfits[0].jacket)}"></span><div class="nm">${esc(x.name)}</div><div class="dc">${x.discipline === 'board' ? '🏂 Snowboard' : '⛷️ Ski'} · ${lock ? `🔒 ${x.unlock} golds` : `🥇 ${riderGolds(x.id)}`}</div></div></div>`;
+    }).join('');
+    d.querySelector('#rinfo')!.innerHTML = `
+      <div class="title" style="font-size:30px;margin:0">${esc(r.name)}</div>
+      <div class="hint">“${esc(r.nick)}” · ${esc(r.from)} · ${r.discipline === 'board' ? 'Snowboarder' : 'Skier'}</div>
+      <p style="font-size:14px">${esc(r.bio)}</p>
+      ${STAT_KEYS.map((k) => {
+        const base = r.stats[k];
+        const plus = (g?.bonus[k] ?? 0) as number;
+        return `<div class="stat"><span>${STAT_NAMES[k]}</span><div class="bar"><b style="width:${Math.min(100, ((base + plus) / 12) * 100)}%"></b><i style="width:${(base / 12) * 100}%"></i></div><span>${base}${plus ? `<span style="color:var(--yellow)">+${plus}</span>` : ''}</span></div>`;
+      }).join('')}
+      <div class="hint" style="margin-top:6px">${esc(g?.name ?? '')} · ${esc(r.outfits[lo.outfit].name)} outfit · Trick Book ${bookPct(sel)}%</div>`;
+    on(d, '[data-r]', (el) => {
+      const id = el.dataset.r!;
+      if (!riderUnlocked(id)) return;
+      sel = id;
+      sfx.click();
+      draw();
+    });
+  };
+  draw();
+  on(d, '[data-back]', () => {
+    view.showroom = null;
+    view.clear();
+    if (attract) view.load(attract, 0, false);
+    back();
+  });
+  on(d, '[data-ride]', () => {
+    profile.rider = sel;
+    save();
+    next(sel);
+  });
+  on(d, '[data-lock]', () => locker(sel, () => pickRider(next, heading, back)));
+}
+
+// ------------------------------------------------------------------ Locker: boards, skis, outfits
+
+function locker(riderId: string, back: () => void): void {
+  const r = riderById(riderId);
+  const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">Locker: <em>${esc(r.name)}</em></div>
+    <div class="split"><div class="panel" id="gear"></div><div class="spacer"></div><div class="panel" id="outfits"></div></div>`, false);
+  const draw = () => {
+    const lo = loadout(riderId);
+    view.showRider(riderId, lo.outfit, lo.gear);
+    d.querySelector('#gear')!.innerHTML = `<h3 class="x" style="margin:0 0 8px">${r.discipline === 'board' ? 'Boards' : 'Skis'}</h3>` + gearFor(r.discipline).map((g) => {
+      const un = gearUnlocked(g.id);
+      const bon = Object.entries(g.bonus).map(([k, v]) => `+${v} ${STAT_NAMES[k as keyof typeof STAT_NAMES]}`).join(', ') || 'no bonus';
+      return `<div class="seat" style="${g.id === lo.gear ? 'outline:2px solid var(--yellow)' : ''}"><span class="medal" style="background:${hex(g.color)};border:3px solid ${hex(g.stripe)}"></span><div class="who">${esc(g.name)}<div class="hint" style="font-weight:400">${un ? esc(bon) + ' · ' + esc(g.blurb) : `🔒 ${g.golds} gold medals`}</div></div>${un && g.id !== lo.gear ? `<button class="smallbtn" data-g="${g.id}">Use</button>` : ''}</div>`;
+    }).join('');
+    d.querySelector('#outfits')!.innerHTML = `<h3 class="x" style="margin:0 0 8px">Outfits</h3>` + r.outfits.map((o, i) => {
+      const un = outfitUnlocked(riderId, o);
+      const need = o.need.kind === 'free' ? '' : o.need.kind === 'golds' ? `${o.need.n} golds with ${r.name.split(' ')[0]}` : o.need.kind === 'book' ? `${o.need.pct}% of ${r.name.split(' ')[0]}'s Trick Book` : `every gold with ${r.name.split(' ')[0]}`;
+      return `<div class="seat" style="${i === lo.outfit ? 'outline:2px solid var(--yellow)' : ''}"><span class="medal" style="background:${hex(o.jacket)};border:3px solid ${hex(o.accent)}"></span><div class="who">${esc(o.name)}<div class="hint" style="font-weight:400">${un ? 'Unlocked' : '🔒 ' + esc(need)}</div></div>${un && i !== lo.outfit ? `<button class="smallbtn alt" data-o="${i}">Wear</button>` : ''}</div>`;
+    }).join('');
+    on(d, '[data-g]', (el) => {
+      profile.gear[riderId] = { ...loadout(riderId), gear: el.dataset.g! };
+      save();
+      draw();
+    });
+    on(d, '[data-o]', (el) => {
+      profile.gear[riderId] = { ...loadout(riderId), outfit: Number(el.dataset.o) };
+      save();
+      draw();
+    });
+  };
+  draw();
+  on(d, '[data-back]', back);
+}
+
+// ------------------------------------------------------------------ the World Circuit board
+
+function circuit(riderId: string): void {
+  const r = riderById(riderId);
+  view.showroom = null;
+  if (attract && view.sim !== attract) view.load(attract, 0, false);
+  const next = nextUnlock();
+  const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">World Circuit: <em>${esc(r.name)}</em></div>
+    <div class="hint" style="margin-bottom:10px">Race: finish top 3 for a medal. Showoff: score big before the clock runs out. ${next ? `Next unlock: <b>${esc(next)}</b>` : 'Everything unlocked!'}</div>
+    <div class="board">${COURSES.map((c) => {
+      const open = courseUnlocked(c.id);
+      const ev = (e: EventKind) => {
+        const m = profile.medals[riderId]?.[`${c.id}:${e}`] ?? 0;
+        const best = profile.best[`${riderId}:${c.id}:${e}`];
+        const bestTxt = best === undefined ? '' : e === 'race' ? fmtTime(best) : best.toLocaleString();
+        const goal = e === 'showoff' ? `<div class="hint" style="font-size:11px">🥉${(c.showoff[0] / 1000).toFixed(0)}k 🥈${(c.showoff[1] / 1000).toFixed(0)}k 🥇${(c.showoff[2] / 1000).toFixed(0)}k</div>` : '';
+        return `<div class="ev"><span class="medal m${m}">${m ? '★' : '·'}</span><div style="flex:1"><b class="x">${e === 'race' ? 'Race' : 'Showoff'}</b>${bestTxt ? `<div class="hint" style="font-size:12px">Best ${bestTxt}</div>` : ''}${goal}</div><button class="smallbtn" data-c="${c.id}" data-e="${e}" ${open ? '' : 'disabled'}>${open ? 'Go' : '🔒'}</button></div>`;
+      };
+      return `<div class="course"><div class="hd" style="background:linear-gradient(160deg, ${hex(c.theme.skyTop)}, ${hex(c.theme.skyBottom)})"><div class="nm">${esc(c.name)}</div><div class="tg">${open ? esc(c.tagline) : `🔒 Opens at ${c.unlock} gold medals`}</div></div>${ev('race')}${ev('showoff')}</div>`;
+    }).join('')}</div>
+    <div class="row" style="margin-top:14px"><button class="btn ghost" data-lock><span>Locker</span></button><button class="btn ghost" data-book><span>Trick Book</span></button><button class="btn ghost" data-switch><span>Change rider</span></button></div>`);
+  on(d, '[data-back]', title);
+  on(d, '[data-c]', (el) => startSingle(riderId, el.dataset.c!, el.dataset.e as EventKind, 'career'));
+  on(d, '[data-lock]', () => locker(riderId, () => circuit(riderId)));
+  on(d, '[data-book]', () => trickBook(riderId, () => circuit(riderId)));
+  on(d, '[data-switch]', () => pickRider((id) => circuit(id), 'World Circuit'));
+}
+
+function nextUnlock(): string | null {
+  const g = totalGolds();
+  const items: [number, string][] = [
+    ...RIDERS.filter((r) => r.unlock > g).map((r) => [r.unlock, `${r.name} at ${r.unlock} golds`] as [number, string]),
+    ...COURSES.filter((c) => c.unlock > g).map((c) => [c.unlock, `${c.name} at ${c.unlock} golds`] as [number, string]),
+    ...GEAR.filter((x) => x.golds > g).map((x) => [x.golds, `${x.name} at ${x.golds} golds`] as [number, string]),
+  ];
+  items.sort((a, b) => a[0] - b[0]);
+  return items[0]?.[1] ?? null;
+}
+
+// ------------------------------------------------------------------ Quick Race
+
+const quick = { course: 'sunpeak', event: 'race' as EventKind, items: true, bots: 5 };
+function quickPick(riderId: string): void {
+  view.showroom = null;
+  if (attract && view.sim !== attract) view.load(attract, 0, false);
+  const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">Quick Race</div>
+    <div class="panel" style="width:min(520px,94vw)">
+      <label>Course</label><div class="toggle" id="qc"></div>
+      <label>Event</label><div class="toggle" id="qe"></div>
+      <label>Items and mystery boxes</label><div class="toggle" id="qi"></div>
+      <label>Bots</label><div class="toggle" id="qb"></div>
+      <div class="row" style="margin-top:14px"><button class="btn" data-go><span>Drop in ▶</span></button></div>
+    </div>`);
+  const draw = () => {
+    d.querySelector('#qc')!.innerHTML = COURSES.map((c) => `<button class="${quick.course === c.id ? 'on' : ''}" data-v="${c.id}" ${courseUnlocked(c.id) ? '' : 'disabled'}>${courseUnlocked(c.id) ? '' : '🔒 '}${esc(c.name)}</button>`).join('');
+    d.querySelector('#qe')!.innerHTML = (['race', 'showoff'] as EventKind[]).map((e) => `<button class="${quick.event === e ? 'on' : ''}" data-v="${e}">${e}</button>`).join('');
+    d.querySelector('#qi')!.innerHTML = [true, false].map((v) => `<button class="${quick.items === v ? 'on' : ''}" data-v="${v}">${v ? 'On' : 'Off'}</button>`).join('');
+    d.querySelector('#qb')!.innerHTML = [0, 1, 3, 5, 7].map((v) => `<button class="${quick.bots === v ? 'on' : ''}" data-v="${v}">${v}</button>`).join('');
+    on(d.querySelector('#qc') as HTMLElement, 'button', (b) => ((quick.course = b.dataset.v!), draw()));
+    on(d.querySelector('#qe') as HTMLElement, 'button', (b) => ((quick.event = b.dataset.v as EventKind), draw()));
+    on(d.querySelector('#qi') as HTMLElement, 'button', (b) => ((quick.items = b.dataset.v === 'true'), draw()));
+    on(d.querySelector('#qb') as HTMLElement, 'button', (b) => ((quick.bots = Number(b.dataset.v)), draw()));
+  };
+  draw();
+  on(d, '[data-back]', title);
+  on(d, '[data-go]', () => startSingle(riderId, quick.course, quick.event, 'quick'));
+}
+
+// ------------------------------------------------------------------ Trick Book
+
+function trickBook(riderId: string, back: () => void = title): void {
+  view.showroom = null;
+  if (attract && view.sim !== attract) view.load(attract, 0, false);
+  const r = riderById(riderId);
+  const have = new Set(profile.book[riderId] ?? []);
+  const entries = bookFor(r);
+  const groups = ['Grabs', 'Spins', 'Flips', 'Rails', 'Ubers'] as const;
+  const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">Trick Book: <em>${esc(r.name)}</em> ${bookPct(riderId)}%</div>
+    <div class="tabs">${RIDERS.map((x) => `<button class="${x.id === riderId ? 'on' : ''}" data-r="${x.id}">${esc(x.name.split(' ')[0])} ${bookPct(x.id)}%</button>`).join('')}</div>
+    <div class="panel book">${groups.map((g) => `<h4>${g}</h4>` + entries.filter((e) => e.group === g).map((e) => `<div class="t ${have.has(e.id) ? 'have' : ''}"><span>${have.has(e.id) ? '✔' : '·'} ${esc(e.name)}</span><span>${e.points}</span></div>`).join('')).join('')}
+    <p class="hint" style="break-inside:avoid">Grabs: J K L I, alone or two at once (J+K, J+L...). Ubers: fill XTREME, then in the air hold Shift and press a grab button (each button is a different Uber).</p></div>`);
+  on(d, '[data-back]', back);
+  on(d, '[data-r]', (el) => trickBook(el.dataset.r!, back));
+}
+
+// ------------------------------------------------------------------ How to play, settings
+
+function howTo(): void {
+  const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">How to <em>Play</em></div>
+    <div class="panel" style="width:min(760px,94vw);font-size:15px;line-height:1.5">
+      <b class="x">On the snow</b><br>A/D or ←/→ carve · W tuck for speed · S brake · Space: hold to crouch, let go to jump (let go right at a ramp's lip to fly highest) · Shift boost · E use item · F shove whoever is next to you<br><br>
+      <b class="x">In the air</b><br>Hold ←/→ to spin, ↑/↓ to flip. Let go and the rotation finishes to the next clean landing: don't start what you can't finish! Hold J, K, L or I (or two together) to grab; the longer you hold, the more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
+      <b class="x">Rails</b><br>Jump next to a rail or drop onto one to grind. Space to hop off (spin off it for a bonus).<br><br>
+      <b class="x">XTREME</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six: unlimited boost, and Uber tricks: in the air hold Shift and tap a grab button. Ubers take time, so do them on big air. Wipe out and you lose XTREME.<br><br>
+      <b class="x">Items</b><br>Smash the ? boxes: ❄️ snowballs, 🧊 ice patch, ⛄ avalanche, 🦍 yeti (jumps the leader), 🚀 rocket, 🫧 bubble shield, 🌨️ blizzard. The further back you are, the better your luck.<br><br>
+      <b class="x">Medals</b><br>Golds unlock riders, courses, boards and skis. Each rider's outfits unlock with their own golds and their Trick Book. Gamepads work too.
+    </div>`);
+  on(d, '[data-back]', title);
+}
+
+function settingsScreen(): void {
+  const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">Settings</div>
+    <div class="panel" style="width:min(460px,94vw)">
+      <label>Music</label><input type="range" min="0" max="1" step="0.05" id="sm" value="${settings.music}">
+      <label>Sound effects</label><input type="range" min="0" max="1" step="0.05" id="ss" value="${settings.sfx}">
+      <label>Announcer voice</label><div class="toggle" id="sv"></div>
+    </div>`);
+  const sv = d.querySelector('#sv') as HTMLElement;
+  const drawV = () => {
+    sv.innerHTML = `<button class="${settings.voice ? 'on' : ''}" data-v="1">On</button><button class="${!settings.voice ? 'on' : ''}" data-v="0">Off</button>`;
+    on(sv, 'button', (b) => {
+      settings.voice = b.dataset.v === '1';
+      drawV();
+    });
+  };
+  drawV();
+  (d.querySelector('#sm') as HTMLInputElement).oninput = (e) => ((settings.music = Number((e.target as HTMLInputElement).value)), setVolumes());
+  (d.querySelector('#ss') as HTMLInputElement).oninput = (e) => ((settings.sfx = Number((e.target as HTMLInputElement).value)), setVolumes());
+  on(d, '[data-back]', () => {
+    profile.settings = { music: settings.music, sfx: settings.sfx, voice: settings.voice };
+    save();
+    title();
+  });
+}
+
+// ------------------------------------------------------------------ account (Shoallhell email + password)
+
+function accountModal(after?: () => void): void {
+  const prev = screenEl;
+  prev?.classList.add('hidden');
+  const m = document.createElement('div');
+  m.className = 'screen dim';
+  m.style.zIndex = '10';
+  const close = () => {
+    m.remove();
+    prev?.classList.remove('hidden');
+  };
+  const draw = (mode: 'in' | 'up' | 'forgot' | 'reset' | 'me') => {
+    if (account.user && mode !== 'me') mode = 'me';
+    m.innerHTML = `<div class="panel" style="width:min(420px,94vw)">
+      ${mode === 'me' ? `<div class="title" style="font-size:28px">Signed in</div><p>As <b>${esc(account.user!.name)}</b>. Your medals, Trick Books and gear save to your account (the same one as Shoallhell, Smash Your Bros and the rest).</p><p class="hint">${esc(account.status)}</p>
+        <div class="row"><button class="smallbtn" data-x>Done</button><button class="smallbtn alt" data-out>Sign out</button></div>` : `
+      <div class="title" style="font-size:28px">${mode === 'up' ? 'Create account' : mode === 'forgot' ? 'Forgot password' : mode === 'reset' ? 'New password' : 'Sign in'}</div>
+      <p class="hint">One account for all of Joseph's games. Online play needs one; your progress saves to it.</p>
+      <label>Email</label><input id="em" type="email" autocomplete="email">
+      ${mode === 'up' ? '<label>Name others see</label><input id="nm" maxlength="20">' : ''}
+      ${mode === 'reset' ? '<label>Code from the email</label><input id="cd" inputmode="numeric">' : ''}
+      ${mode !== 'forgot' ? `<label>Password</label><input id="pw" type="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}">` : ''}
+      <div class="err" id="er"></div>
+      <div class="row"><button class="smallbtn" data-go>${mode === 'up' ? 'Create' : mode === 'forgot' ? 'Send code' : mode === 'reset' ? 'Set password' : 'Sign in'}</button><button class="smallbtn alt" data-x>Cancel</button></div>
+      <p class="hint">${mode === 'in' ? '<a href="#" data-m="up">Create an account</a> · <a href="#" data-m="forgot">Forgot password?</a>' : '<a href="#" data-m="in">I have an account</a>'}</p>`}
+    </div>`;
+    m.querySelectorAll<HTMLElement>('[data-m]').forEach((a) => a.addEventListener('click', (e) => (e.preventDefault(), draw(a.dataset.m as 'in'))));
+    m.querySelector('[data-x]')?.addEventListener('click', close);
+    m.querySelector('[data-out]')?.addEventListener('click', async () => {
+      await signOut();
+      close();
+    });
+    const go = m.querySelector('[data-go]') as HTMLButtonElement | null;
+    const val = (id: string) => (m.querySelector('#' + id) as HTMLInputElement | null)?.value.trim() ?? '';
+    const er = m.querySelector('#er') as HTMLElement | null;
+    const submit = async () => {
+      if (!go || !er) return;
+      go.disabled = true;
+      er.textContent = '';
+      try {
+        if (mode === 'forgot') {
+          await forgot(val('em'));
+          draw('reset');
+          return;
+        }
+        if (mode === 'reset') await resetPassword(val('em'), val('cd'), (m.querySelector('#pw') as HTMLInputElement).value);
+        else await signIn(val('em'), (m.querySelector('#pw') as HTMLInputElement).value, mode === 'up', val('nm') || undefined);
+        close();
+        after?.();
+      } catch (e) {
+        er.textContent = (e as Error).message;
+        go.disabled = false;
+      }
+    };
+    go?.addEventListener('click', submit);
+    m.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => e.key === 'Enter' && submit()));
+  };
+  draw(account.user ? 'me' : 'in');
+  ui.appendChild(m);
+}
+
+// ------------------------------------------------------------------ Online
+
+function onlineMenu(): void {
+  view.showroom = null;
+  if (attract && view.sim !== attract) view.load(attract, 0, false);
+  if (!account.user) {
+    accountModal(() => onlineMenu());
+    return;
+  }
+  const r = riderById(profile.rider);
+  const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
+    <div class="title">Play <em>Online</em></div>
+    <div class="panel" style="width:min(480px,94vw)">
+      <p>Riding as <b>${esc(r.name)}</b> <button class="smallbtn alt" data-rider>Change</button></p>
+      <button class="btn" data-host style="width:100%"><span>Host a game<small>Get a 4-digit code for up to 3 friends. Bots fill the rest.</small></span></button>
+      <label style="margin-top:14px">Join with a code</label>
+      <div class="row" style="flex-wrap:nowrap"><input id="code" inputmode="numeric" maxlength="6" placeholder="1234"><button class="smallbtn" data-join>Join</button></div>
+      <div class="err" id="er"></div>
+    </div>`);
+  const er = d.querySelector('#er') as HTMLElement;
+  const me = () => {
+    const lo = loadout(profile.rider);
+    return [profile.rider, lo.outfit, lo.gear, account.user!.name] as const;
+  };
+  on(d, '[data-back]', title);
+  on(d, '[data-rider]', () => pickRider(() => onlineMenu(), 'Online'));
+  on(d, '[data-host]', async () => {
+    try {
+      er.textContent = 'Connecting…';
+      await online.hostRoom(...me());
+      lobby();
+    } catch (e) {
+      er.textContent = (e as Error).message;
+    }
+  });
+  const join = async () => {
+    try {
+      er.textContent = 'Connecting…';
+      await online.join((d.querySelector('#code') as HTMLInputElement).value.trim(), ...me());
+      lobby();
+    } catch (e) {
+      er.textContent = (e as Error).message;
+    }
+  };
+  on(d, '[data-join]', join);
+  d.querySelector('#code')!.addEventListener('keydown', (e) => (e as KeyboardEvent).key === 'Enter' && join());
+  const code = params.get('join');
+  if (code) {
+    (d.querySelector('#code') as HTMLInputElement).value = code;
+    params.delete('join');
+    void join();
+  }
+}
+
+function lobby(): void {
+  const d = screen(`<div class="title">Lobby <span class="code">${esc(online.code)}</span></div>
+    <div class="split" style="max-width:900px">
+      <div class="panel"><h3 class="x" style="margin:0">Riders</h3><div id="seats"></div><p class="hint">Friends join from Play Online with the code${online.host ? '' : ''}. Bots fill the empty spots.</p>
+        <div class="row"><button class="smallbtn alt" data-rider>Change rider</button><button class="smallbtn alt" data-copy>Copy invite link</button></div></div>
+      <div class="panel" id="cfg"></div>
+    </div>
+    <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-start><span>Start ▶</span></button>' : ''}<button class="btn ghost" data-leave><span>Leave</span></button></div>
+    <div class="err" id="er"></div>`);
+  const draw = () => {
+    if (screenEl !== d) return;
+    d.querySelector('#seats')!.innerHTML = online.seats.map((s) => {
+      const r = riderById(s.riderId);
+      return `<div class="seat"><span class="medal" style="background:${hex(r.outfits[s.outfit]?.jacket ?? 0xffffff)}"></span><span class="who">${esc(s.name)} ${s.online ? '' : '<span class="hint">(away)</span>'}</span><span class="hint">${esc(r.name)} ${r.discipline === 'board' ? '🏂' : '⛷️'}</span></div>`;
+    }).join('') + Array.from({ length: online.cfg.bots }, () => '<div class="seat"><span class="medal m0">🤖</span><span class="who">Bot</span></div>').join('');
+    const c = online.cfg;
+    const cfg = d.querySelector('#cfg')!;
+    cfg.innerHTML = `<h3 class="x" style="margin:0">Event</h3>
+      <label>Course</label><div class="toggle" data-k="course">${COURSES.map((x) => `<button class="${c.course === x.id ? 'on' : ''}" data-v="${x.id}">${esc(x.name)}</button>`).join('')}</div>
+      <label>Event</label><div class="toggle" data-k="event">${['race', 'showoff'].map((x) => `<button class="${c.event === x ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
+      <label>Items</label><div class="toggle" data-k="items">${['true', 'false'].map((x) => `<button class="${String(c.items) === x ? 'on' : ''}" data-v="${x}">${x === 'true' ? 'On' : 'Off'}</button>`).join('')}</div>
+      <label>Bots</label><div class="toggle" data-k="bots">${[0, 1, 2, 3, 4].map((x) => `<button class="${c.bots === x ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
+      ${online.host ? '' : '<p class="hint">The host picks the event.</p>'}`;
+    if (online.host)
+      cfg.querySelectorAll<HTMLElement>('.toggle').forEach((t) =>
+        on(t, 'button', (b) => {
+          const k = t.dataset.k!;
+          const v = b.dataset.v!;
+          if (k === 'course') c.course = v;
+          if (k === 'event') c.event = v as EventKind;
+          if (k === 'items') c.items = v === 'true';
+          if (k === 'bots') c.bots = Number(v);
+          online.sendCfg();
+          draw();
+        }),
+      );
+  };
+  online.onUpdate = draw;
+  online.onClosed = (why) => {
+    alertBox(why);
+    onlineMenu();
+  };
+  online.onStart = (m) => startOnline(m);
+  draw();
+  if (online.host) online.sendCfg();
+  on(d, '[data-leave]', () => {
+    online.leave();
+    onlineMenu();
+  });
+  on(d, '[data-rider]', () =>
+    pickRider(
+      (id) => {
+        const lo = loadout(id);
+        online.setRider(id, lo.outfit, lo.gear, account.user!.name);
+        lobby();
+      },
+      'Online',
+      lobby,
+    ),
+  );
+  on(d, '[data-copy]', () => {
+    const url = `${location.origin}${location.pathname}?join=${online.code}`;
+    void navigator.clipboard?.writeText(url);
+    (d.querySelector('#er') as HTMLElement).textContent = 'Invite link copied.';
+  });
+  on(d, '[data-start]', () => {
+    const m = online.start(account.user!.id, () => botsFor(online.seats.map((s) => s.riderId), online.cfg.bots, 0.65));
+    startOnline(m);
+  });
+}
+
+function alertBox(text: string): void {
+  const a = document.createElement('div');
+  a.className = 'chip';
+  a.style.cssText = 'position:absolute;top:60px;left:50%;transform:translateX(-50%);z-index:20;background:#c0254f;font-size:15px';
+  a.textContent = text;
+  ui.appendChild(a);
+  setTimeout(() => a.remove(), 4000);
+}
+
+// ------------------------------------------------------------------ starting a run
+
+interface Race {
+  sim: Sim;
+  me: number;
+  kind: 'career' | 'quick' | 'online';
+  riderId: string;
+  courseId: string;
+  event: EventKind;
+  paused: boolean;
+  endAt: number;
+  ended: boolean;
+  lastCount: number;
+  newBook: Set<string>;
+}
+let race: Race | null = null;
+let touchEl: HTMLDivElement | null = null;
+
+function botsFor(exclude: string[], n: number, skill: number): Entrant[] {
+  const pool = RIDERS.filter((r) => !exclude.includes(r.id)).sort(() => Math.random() - 0.5);
+  const out: Entrant[] = [];
+  for (let i = 0; i < n; i++) {
+    const r = pool[i % pool.length];
+    const tier = Math.min(5, Math.floor(skill * 6));
+    out.push({ riderId: r.id, name: r.name, outfit: Math.floor(Math.random() * 4), gear: gearFor(r.discipline)[tier].id, local: true, human: false, bot: true, skill: Math.max(0.15, Math.min(1, skill + (Math.random() - 0.5) * 0.25)) });
+  }
+  return out;
+}
+
+function startSingle(riderId: string, courseId: string, event: EventKind, kind: 'career' | 'quick'): void {
+  const course = courseById(courseId);
+  const lo = loadout(riderId);
+  const ci = COURSES.indexOf(course);
+  const skill = Math.min(0.95, 0.38 + totalGolds() * 0.02 + ci * 0.1 + (event === 'race' ? 0 : -0.1));
+  const nBots = kind === 'career' ? (event === 'race' ? 5 : 3) : quick.bots;
+  const items = kind === 'career' ? event === 'race' : quick.items;
+  const me: Entrant = { riderId, name: riderById(riderId).name, outfit: lo.outfit, gear: lo.gear, local: true, human: true, bot: false };
+  const bots = botsFor([riderId], nBots, skill);
+  // you start in the middle of the pack
+  const entrants = [...bots];
+  entrants.splice(Math.min(bots.length, 2), 0, me);
+  const sim = new Sim(course, event, items, entrants, Math.floor(Math.random() * 1e9));
+  begin(sim, entrants.indexOf(me), kind, riderId, courseId, event);
+}
+
+function startOnline(m: StartMsg): void {
+  const myId = account.user!.id;
+  const entrants = m.entrants.map((e) => ({ ...e, local: e.bot ? online.host : e.owner === myId }));
+  const sim = new Sim(courseById(m.cfg.course), m.cfg.event, m.cfg.items, entrants, m.seed);
+  online.attach(sim, myId);
+  online.onEvent = (e) => handleEvent(e);
+  online.onEnd = (res) => onlineResults(res);
+  online.onLobby = () => {
+    race = null;
+    lobby();
+  };
+  const me = Math.max(0, entrants.findIndex((e) => e.owner === myId));
+  begin(sim, me, 'online', entrants[me].riderId, m.cfg.course, m.cfg.event);
+}
+
+function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, courseId: string, event: EventKind): void {
+  closeScreen();
+  topRight.style.display = 'none';
+  ver.style.display = 'none';
+  view.showroom = null;
+  view.attract = false;
+  view.load(sim, me, kind === 'online' || sim.riders.length > 1);
+  race = { sim, me, kind, riderId, courseId, event, paused: false, endAt: 0, ended: false, lastCount: 4, newBook: new Set() };
+  hud.setup(sim, me, isTouch);
+  hud.show(true);
+  playMusic(COURSES.findIndex((c) => c.id === courseId));
+  if (isTouch) buildTouch();
+  say(event === 'race' ? 'Racers ready!' : 'Show off time!', true);
+}
+
+// ------------------------------------------------------------------ events from the sim
+
+let lastPad = 0;
+let lastBump = 0;
+function handleEvent(e: SimEvent): void {
+  const R = race;
+  if (!R) return;
+  const mine = e.r === R.me;
+  const sim = R.sim;
+  switch (e.t) {
+    case 'trick':
+      if (!mine) return;
+      hud.trick(e.name, e.pts, e.uber, e.chain);
+      if (e.uber) {
+        sfx.uber();
+        hud.flash();
+        view.kick(0.5);
+        say(`${sim.riders[R.me].rider.shout}`, true);
+      } else sfx.trick(e.pts);
+      if (e.pts > 2500 && !e.uber) say(['Huge!', 'Sick!', 'Insane!', 'Monster!'][Math.floor(Math.random() * 4)]);
+      {
+        const list = (profile.book[R.riderId] ??= []);
+        for (const b of e.book) if (!list.includes(b)) {
+          list.push(b);
+          R.newBook.add(b);
+        }
+      }
+      break;
+    case 'crash':
+      if (mine) {
+        sfx.crash();
+        hud.bad('WIPEOUT!');
+        view.kick(0.7);
+      }
+      break;
+    case 'land':
+      if (mine) {
+        sfx.land(e.hard);
+        view.kick(e.hard * 0.35);
+      }
+      break;
+    case 'jump':
+      if (mine) sfx.jump();
+      break;
+    case 'rail':
+      if (mine) sfx.rail();
+      break;
+    case 'letter':
+      if (mine) sfx.letter(e.n);
+      break;
+    case 'xtreme':
+      if (mine) {
+        sfx.xtreme();
+        hud.big('XTREME!', true, 1300);
+        say('X treme!', true);
+      }
+      break;
+    case 'boxpick':
+      if (mine) sfx.box();
+      break;
+    case 'item':
+      if (mine) sfx.itemGot();
+      break;
+    case 'fire': {
+      const shooter = sim.riders[e.r];
+      if (mine || (shooter && Math.abs(shooter.s - sim.riders[R.me].s) < 60)) sfx.fire();
+      if (e.item === 'yeti' && e.target === R.me) {
+        hud.bad('🦍 YETI INCOMING!');
+        sfx.yeti();
+      }
+      if (e.item === 'blizzard' && !mine && (sim.riders[R.me]?.s ?? 0) > (shooter?.s ?? 0)) hud.bad('🌨️ BLIZZARD!');
+      if (mine) hud.bad(`${ITEM_INFO[e.item].icon} ${ITEM_INFO[e.item].name}!`);
+      break;
+    }
+    case 'hit': {
+      const v = sim.riders[e.r];
+      if (v) view.burst(v, e.blocked ? 0x7fe9ff : 0xffffff, 30);
+      if (mine) {
+        if (e.blocked) sfx.shield();
+        else {
+          sfx.hit();
+          view.kick(0.8);
+          hud.bad(e.by === 'yeti' ? 'YETI SMASH!' : e.by === 'shove' ? 'SHOVED!' : e.by === 'hazard' ? 'OUCH!' : 'HIT!');
+        }
+      } else if (v && Math.abs(v.s - sim.riders[R.me].s) < 40) sfx.hit();
+      break;
+    }
+    case 'pad':
+      if (mine && performance.now() - lastPad > 400) {
+        sfx.pad();
+        lastPad = performance.now();
+      }
+      break;
+    case 'bump':
+      if (mine && performance.now() - lastBump > 300) {
+        sfx.bump();
+        lastBump = performance.now();
+      }
+      break;
+    case 'uberStart':
+      if (mine) say(e.name);
+      break;
+    case 'finish':
+      if (mine) {
+        sfx.finish();
+        const r = sim.riders[R.me];
+        hud.big(sim.event === 'race' ? `${r.place}${['st', 'nd', 'rd'][r.place - 1] ?? 'th'}!` : 'TIME!', true, 2200);
+        if (sim.event === 'race' && r.place === 1) say(r.rider.shout, true);
+        R.endAt = sim.t + 2.6;
+      }
+      break;
+  }
+}
+
+// ------------------------------------------------------------------ results
+
+function finishSingle(): void {
+  const R = race!;
+  R.ended = true;
+  R.sim.settle();
+  const sim = R.sim;
+  const me = sim.riders[R.me];
+  const course = courseById(R.courseId);
+  let medal = 0;
+  if (R.event === 'race') medal = me.place === 1 ? 3 : me.place === 2 ? 2 : me.place === 3 ? 1 : 0;
+  else medal = me.score >= course.showoff[2] ? 3 : me.score >= course.showoff[1] ? 2 : me.score >= course.showoff[0] ? 1 : 0;
+  const unlocks: string[] = [];
+  const before = { golds: totalGolds(), riderG: riderGolds(R.riderId), pct: bookPct(R.riderId) };
+  void before;
+  const was = snapshotUnlocks(R.riderId);
+  if (R.kind === 'career') {
+    const m = (profile.medals[R.riderId] ??= {});
+    const key = `${R.courseId}:${R.event}`;
+    if (medal > (m[key] ?? 0)) m[key] = medal;
+    const bk = `${R.riderId}:${key}`;
+    if (R.event === 'race') {
+      if (me.place <= sim.riders.length && (profile.best[bk] === undefined || me.finishT < profile.best[bk])) profile.best[bk] = me.finishT;
+    } else if (me.score > (profile.best[bk] ?? 0)) profile.best[bk] = me.score;
+  }
+  profile.races++;
+  save();
+  const now = snapshotUnlocks(R.riderId);
+  for (const k of now) if (!was.includes(k)) unlocks.push(k);
+  const rows = [...sim.riders].sort((a, b) => a.place - b.place);
+  const d = screen(`<div class="panel results">
+    <div class="title">${R.event === 'race' ? 'Race' : 'Showoff'} <em>results</em></div>
+    <div class="hint">${esc(course.name)}${R.kind === 'career' ? ' · World Circuit' : ' · Quick Race'}</div>
+    ${R.kind === 'career' ? `<div class="bigmedal" style="color:${medal ? ['', '#e0904a', '#dfe7ee', '#ffcf33'][medal] : '#ff7a9a'}">${medal ? `${medalName[medal]} medal!` : R.event === 'race' ? 'No medal: top 3 next time' : `No medal: ${course.showoff[0].toLocaleString()} for bronze`}</div>` : ''}
+    <table>${rows.map((r) => `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(r.name)}</td><td>${R.event === 'race' ? fmtTime(r.finishT) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`).join('')}</table>
+    ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in ${esc(me.rider.name.split(' ')[0])}'s Trick Book (${bookPct(R.riderId)}%)</div>` : ''}
+    ${unlocks.map((u) => `<div class="unlock">🔓 ${esc(u)}</div>`).join('')}
+    <div class="row" style="margin-top:12px"><button class="btn" data-again><span>Again</span></button><button class="btn ghost" data-next><span>${R.kind === 'career' ? 'Circuit' : 'Menu'}</span></button></div></div>`);
+  if (medal === 3) say('Gold medal!', true);
+  hud.show(false);
+  touchEl?.remove();
+  quietRide();
+  on(d, '[data-again]', () => startSingle(R.riderId, R.courseId, R.event, R.kind as 'career'));
+  on(d, '[data-next]', () => {
+    race = null;
+    if (R.kind === 'career') circuit(R.riderId);
+    else quickPick(R.riderId);
+  });
+}
+
+function snapshotUnlocks(riderId: string): string[] {
+  const out: string[] = [];
+  for (const r of RIDERS) if (riderUnlocked(r.id)) out.push(`New rider: ${r.name}`);
+  for (const c of COURSES) if (courseUnlocked(c.id)) out.push(`New course: ${c.name}`);
+  for (const g of GEAR) if (gearUnlocked(g.id)) out.push(`New ${g.discipline === 'board' ? 'board' : 'skis'}: ${g.name}`);
+  const r = riderById(riderId);
+  for (const o of r.outfits) if (outfitUnlocked(riderId, o)) out.push(`New outfit for ${r.name.split(' ')[0]}: ${o.name}`);
+  return out;
+}
+
+function onlineResults(res: Result[]): void {
+  const R = race;
+  if (!R || R.ended) return;
+  R.ended = true;
+  save();
+  const sim = R.sim;
+  const rows = [...res].sort((a, b) => a.place - b.place);
+  const d = screen(`<div class="panel results">
+    <div class="title">${R.event === 'race' ? 'Race' : 'Showoff'} <em>results</em></div>
+    <table>${rows.map((r) => {
+      const x = sim.riders[r.idx];
+      return `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(x?.name ?? '?')}${x?.bot ? ' 🤖' : ''}</td><td>${R.event === 'race' ? fmtTime(r.time) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`;
+    }).join('')}</table>
+    ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in the Trick Book</div>` : ''}
+    <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-lobby><span>Back to lobby</span></button>' : '<span class="hint">Waiting for the host…</span>'}<button class="btn ghost" data-leave><span>Leave</span></button></div></div>`);
+  hud.show(false);
+  touchEl?.remove();
+  quietRide();
+  on(d, '[data-lobby]', () => {
+    online.backToLobby();
+    race = null;
+    lobby();
+  });
+  on(d, '[data-leave]', () => {
+    online.leave();
+    race = null;
+    title();
+  });
+}
+
+// ------------------------------------------------------------------ pause
+
+function pause(): void {
+  const R = race;
+  if (!R || R.ended) return;
+  R.paused = R.kind !== 'online';
+  quietRide();
+  const d = screen(`<div class="panel" style="width:min(380px,92vw)"><div class="title">Paused</div><div class="menu">
+    <button class="btn" data-res><span>Resume</span></button>
+    ${R.kind !== 'online' ? '<button class="btn alt" data-restart><span>Restart</span></button>' : ''}
+    <button class="btn ghost" data-quit><span>${R.kind === 'online' ? 'Leave game' : 'Quit'}</span></button></div></div>`);
+  topRight.style.display = 'none';
+  on(d, '[data-res]', () => {
+    R.paused = false;
+    closeScreen();
+  });
+  on(d, '[data-restart]', () => startSingle(R.riderId, R.courseId, R.event, R.kind as 'career'));
+  on(d, '[data-quit]', () => {
+    if (R.kind === 'online') online.leave();
+    race = null;
+    if (R.kind === 'career') circuit(R.riderId);
+    else title();
+  });
+}
+
+// ------------------------------------------------------------------ touch controls
+
+function buildTouch(): void {
+  touchEl?.remove();
+  const t = document.createElement('div');
+  t.className = 'touch';
+  const b = (label: string, css: string, down: () => void, up: () => void) => {
+    const e = document.createElement('div');
+    e.className = 'tb';
+    e.textContent = label;
+    e.style.cssText = css;
+    e.addEventListener('touchstart', (ev) => (ev.preventDefault(), down()));
+    e.addEventListener('touchend', (ev) => (ev.preventDefault(), up()));
+    t.appendChild(e);
+  };
+  b('◀', 'left:14px;bottom:110px', () => (touch.steer = -1), () => (touch.steer = 0));
+  b('▶', 'left:100px;bottom:110px', () => (touch.steer = 1), () => (touch.steer = 0));
+  b('▲', 'left:57px;bottom:190px', () => (touch.up = 1), () => (touch.up = 0));
+  b('▼', 'left:57px;bottom:30px', () => (touch.up = -1), () => (touch.up = 0));
+  b('JUMP', 'right:14px;bottom:130px;width:90px;height:90px', () => (touch.jump = true), () => (touch.jump = false));
+  b('GRAB', 'right:116px;bottom:150px', () => (touch.grabs = 1), () => (touch.grabs = 0));
+  b('GRAB2', 'right:116px;bottom:66px', () => (touch.grabs = 2), () => (touch.grabs = 0));
+  b('BOOST', 'right:20px;bottom:230px', () => (touch.boost = true), () => (touch.boost = false));
+  b('ITEM', 'right:120px;bottom:240px', () => (touch.item = true), () => (touch.item = false));
+  b('II', 'left:50%;top:10px;width:48px;height:48px;transform:translateX(-50%)', () => pause(), () => {});
+  ui.appendChild(t);
+  touchEl = t;
+}
+
+// ------------------------------------------------------------------ the loop
+
+const STEP = 1 / 60;
+let acc = 0;
+let last = performance.now();
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  const raw = (now - last) / 1000;
+  last = now;
+  const dt = Math.min(0.1, raw);
+  view.adapt(raw * 1000);
+  const R = race;
+  if (R) {
+    if ((wasPressed('Escape') || wasPressed('KeyP')) && !R.ended) {
+      if (screenEl && R.paused) {
+        R.paused = false;
+        closeScreen();
+      } else if (!screenEl) pause();
+    }
+    const sim = R.sim;
+    if (!R.paused) {
+      acc += dt;
+      const mine = readInput();
+      let steps = 0;
+      while (acc >= STEP && steps < 6) {
+        acc -= STEP;
+        steps++;
+        const inputs = new Map<number, Input>();
+        for (const r of sim.riders) {
+          if (!r.local) continue;
+          if (r.idx === R.me && autopilot) {
+            r.skill = 0.95;
+            inputs.set(r.idx, botInput(sim, r, STEP));
+          } else inputs.set(r.idx, r.idx === R.me ? (screenEl && !R.ended ? { ...mine, steer: 0, jump: false } : mine) : botInput(sim, r, STEP));
+        }
+        sim.step(STEP, inputs);
+        for (const e of sim.events) handleEvent(e);
+        sim.events.length = 0;
+      }
+      if (R.kind === 'online') {
+        online.tick(dt);
+        interpolateRemote(sim, dt);
+      }
+      // countdown
+      const c = Math.ceil(sim.countdown);
+      if (c !== R.lastCount && !R.ended) {
+        R.lastCount = c;
+        if (c > 0 && c <= 3) {
+          hud.big(String(c));
+          sfx.count(false);
+        } else if (c <= 0) {
+          hud.big('GO!', true);
+          sfx.count(true);
+        }
+      }
+      const me = sim.riders[R.me];
+      if (me && !R.ended) {
+        rideSound(me.v, me.grounded, me.lean, me.grind >= 0);
+        hud.update(sim, R.me);
+      }
+      if (R.kind !== 'online' && !R.ended && me?.finished && R.endAt && sim.t > R.endAt) finishSingle();
+      if (R.kind !== 'online' && !R.ended && sim.timeLimit && sim.clock >= sim.timeLimit && !R.endAt) R.endAt = sim.t + 1.5;
+    }
+    view.render(dt);
+  } else {
+    if (attract && view.sim === attract) {
+      acc += dt;
+      let steps = 0;
+      while (acc >= STEP && steps < 4) {
+        acc -= STEP;
+        steps++;
+        const inputs = new Map<number, Input>();
+        for (const r of attract.riders) inputs.set(r.idx, botInput(attract, r, STEP));
+        attract.step(STEP, inputs);
+        attract.events.length = 0;
+      }
+      // follow the leader; start over at the bottom
+      const lead = attract.riders.reduce((a, b) => (b.s > a.s ? b : a));
+      if (view.follow !== lead.idx && attract.t % 6 < 0.02) view.follow = lead.idx;
+      view.attract = Math.floor(attract.t / 9) % 3 === 2;
+      if (lead.finished && attract.t - lead.finishT > 0) startAttract();
+    } else acc = 0;
+    view.render(dt);
+  }
+  endFrame();
+}
+
+// ------------------------------------------------------------------ boot
+
+window.addEventListener('pointerdown', () => audioInit(), { once: true });
+window.addEventListener('keydown', () => audioInit(), { once: true });
+void restore().then(drawTopRight);
+title();
+requestAnimationFrame(frame);
+
+// dev: ?quick=sunpeak&event=race&rider=roxy jumps straight into a run
+if (params.get('quick')) startSingle(params.get('rider') || 'roxy', params.get('quick')!, (params.get('event') as EventKind) || 'race', 'quick');
+if (params.get('join')) onlineMenu();
+(window as unknown as { __sx: unknown }).__sx = { get race() { return race; }, view, profile, online };

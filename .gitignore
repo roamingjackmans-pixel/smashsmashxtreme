@@ -1,0 +1,8 @@
+node_modules
+/dist
+*.iso
+*.tmp
+.env
+.claude/worktrees
+.claude/settings.local.json
+.devdata

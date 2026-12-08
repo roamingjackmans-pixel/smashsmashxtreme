@@ -1,0 +1,325 @@
+// The cast: five snowboarders and five skiers, all original. Stats run 1-10 and are deliberately lopsided so each
+// rider plays differently (a tank that wins races but can't trick, a floaty trickster who loses every drag race...).
+
+export type Discipline = 'board' | 'ski';
+export type StatKey = 'speed' | 'edge' | 'air' | 'tricks' | 'stability' | 'boost';
+export type Stats = Record<StatKey, number>;
+
+export const STAT_KEYS: StatKey[] = ['speed', 'edge', 'air', 'tricks', 'stability', 'boost'];
+export const STAT_NAMES: Record<StatKey, string> = {
+  speed: 'Speed',
+  edge: 'Edging',
+  air: 'Air',
+  tricks: 'Tricks',
+  stability: 'Stability',
+  boost: 'Boost',
+};
+
+export type Hair = 'beanie' | 'helmet' | 'mohawk' | 'afro' | 'pony' | 'buzz' | 'bun' | 'cap';
+
+export interface Outfit {
+  name: string;
+  jacket: number;
+  pants: number;
+  accent: number;
+  hat: Hair;
+  hatColor: number;
+  /** how it is earned (shown in the Locker) */
+  need: { kind: 'free' } | { kind: 'golds'; n: number } | { kind: 'book'; pct: number } | { kind: 'allGold' };
+}
+
+export interface Uber {
+  name: string;
+  /** which animation it uses (render/riderModel.ts) */
+  anim: 'boardSpin' | 'handplant' | 'superman' | 'helicopter' | 'splits' | 'moonwalk' | 'cannonball' | 'tornado';
+  points: number;
+  /** seconds it takes; landing earlier is a wipeout */
+  time: number;
+}
+
+export interface Rider {
+  id: string;
+  name: string;
+  nick: string;
+  from: string;
+  discipline: Discipline;
+  stats: Stats;
+  skin: number;
+  hair: number;
+  /** body build: 0.9 small .. 1.15 big */
+  build: number;
+  bio: string;
+  /** a line shouted when landing an Uber or winning */
+  shout: string;
+  outfits: Outfit[];
+  ubers: Uber[];
+  /** golds (all riders together) needed before this rider can be picked; 0 = from the start */
+  unlock: number;
+}
+
+const o = (name: string, jacket: number, pants: number, accent: number, hat: Hair, hatColor: number, need: Outfit['need']): Outfit => ({ name, jacket, pants, accent, hat, hatColor, need });
+
+export const RIDERS: Rider[] = [
+  {
+    id: 'roxy',
+    name: 'Roxy Vale',
+    nick: 'Ricochet',
+    from: 'Halifax, Canada',
+    discipline: 'board',
+    stats: { speed: 4, edge: 6, air: 7, tricks: 10, stability: 3, boost: 5 },
+    skin: 0xf1c7a5,
+    hair: 0xe0457b,
+    build: 0.95,
+    bio: 'Skate-park rat turned mountain menace. Spins faster than anyone alive, lands about half of them.',
+    shout: 'Too easy!',
+    unlock: 0,
+    outfits: [
+      o('Bubblegum', 0xff4f9a, 0x2a2a3a, 0x42f5e3, 'beanie', 0x42f5e3, { kind: 'free' }),
+      o('Arcade', 0x7b2ff7, 0x111122, 0xfff200, 'cap', 0xfff200, { kind: 'golds', n: 2 }),
+      o('Glitch', 0x00e0a4, 0xff2d75, 0xffffff, 'helmet', 0x111111, { kind: 'book', pct: 40 }),
+      o('Golden Ricochet', 0xffc83d, 0xfff4d0, 0xff4f9a, 'beanie', 0xffc83d, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Pinball Wizard', anim: 'boardSpin', points: 3200, time: 1.1 },
+      { name: 'Ricochet Rodeo', anim: 'tornado', points: 4200, time: 1.4 },
+      { name: 'Bubble Pop', anim: 'splits', points: 3600, time: 1.2 },
+      { name: 'High Score', anim: 'helicopter', points: 5000, time: 1.6 },
+    ],
+  },
+  {
+    id: 'brick',
+    name: 'Brick Malone',
+    nick: 'The Wall',
+    from: 'Boston, USA',
+    discipline: 'board',
+    stats: { speed: 10, edge: 3, air: 3, tricks: 2, stability: 10, boost: 6 },
+    skin: 0xd9a07a,
+    hair: 0x3b2416,
+    build: 1.18,
+    bio: 'Ex-linebacker. Goes in a straight line, through whatever is in it. Tricks are for people who brake.',
+    shout: 'OUTTA MY WAY!',
+    unlock: 0,
+    outfits: [
+      o('Hi-Vis', 0xff7a00, 0x2b3a55, 0xffffff, 'helmet', 0xff7a00, { kind: 'free' }),
+      o('Varsity', 0xb3102a, 0xeeeeee, 0xffd200, 'cap', 0xb3102a, { kind: 'golds', n: 2 }),
+      o('Lumberjack', 0xc0392b, 0x3e2b1f, 0x111111, 'beanie', 0x111111, { kind: 'book', pct: 40 }),
+      o('Chrome Wall', 0xc9d6df, 0x58697a, 0x00e5ff, 'helmet', 0xeaf6ff, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Wrecking Ball', anim: 'cannonball', points: 3000, time: 1.2 },
+      { name: 'Linebacker Lift', anim: 'superman', points: 3400, time: 1.3 },
+      { name: 'Demolition Day', anim: 'boardSpin', points: 3800, time: 1.4 },
+      { name: 'Brickhouse', anim: 'handplant', points: 4600, time: 1.7 },
+    ],
+  },
+  {
+    id: 'juno',
+    name: 'Juno Sato',
+    nick: 'Razor',
+    from: 'Sapporo, Japan',
+    discipline: 'board',
+    stats: { speed: 7, edge: 10, air: 4, tricks: 5, stability: 6, boost: 4 },
+    skin: 0xf3d2b3,
+    hair: 0x14141c,
+    build: 0.92,
+    bio: 'Carves a turn so clean the snow files a complaint. Never wastes a metre of the mountain.',
+    shout: 'Clean lines only.',
+    unlock: 0,
+    outfits: [
+      o('Ink', 0x1d1d2b, 0xe8e8f0, 0xff3b3b, 'bun', 0x14141c, { kind: 'free' }),
+      o('Sakura', 0xffb7d0, 0x3d2a4f, 0xffffff, 'beanie', 0xffffff, { kind: 'golds', n: 2 }),
+      o('Neon Kanji', 0x00f0ff, 0x101030, 0xff00c8, 'helmet', 0x101030, { kind: 'book', pct: 40 }),
+      o('Katana Gold', 0xf7c548, 0x141414, 0xd62828, 'bun', 0xf7c548, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Razor Wire', anim: 'splits', points: 3300, time: 1.1 },
+      { name: 'Paper Crane', anim: 'superman', points: 3700, time: 1.3 },
+      { name: 'Edge Lord', anim: 'tornado', points: 4100, time: 1.4 },
+      { name: 'Silent Blade', anim: 'handplant', points: 4700, time: 1.6 },
+    ],
+  },
+  {
+    id: 'dex',
+    name: 'Dex Okafor',
+    nick: 'Static',
+    from: 'Lagos, Nigeria',
+    discipline: 'board',
+    stats: { speed: 6, edge: 4, air: 6, tricks: 6, stability: 2, boost: 10 },
+    skin: 0x6b4430,
+    hair: 0x111111,
+    build: 1.02,
+    bio: 'Runs on energy drinks and pure electricity. His boost meter fills before you finish blinking.',
+    shout: 'FULLY CHARGED!',
+    unlock: 3,
+    outfits: [
+      o('Live Wire', 0x2ef2ff, 0x1a1a2e, 0xfff700, 'afro', 0x111111, { kind: 'free' }),
+      o('Overclock', 0xff3d00, 0x222222, 0x00ff85, 'cap', 0x00ff85, { kind: 'golds', n: 2 }),
+      o('Blackout', 0x0d0d0d, 0x0d0d0d, 0x9dff00, 'helmet', 0x9dff00, { kind: 'book', pct: 40 }),
+      o('Lightning Gold', 0xffe100, 0x2b2b2b, 0x2ef2ff, 'afro', 0xffe100, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Short Circuit', anim: 'helicopter', points: 3300, time: 1.2 },
+      { name: 'Power Surge', anim: 'boardSpin', points: 3600, time: 1.2 },
+      { name: 'Static Shock', anim: 'moonwalk', points: 4000, time: 1.4 },
+      { name: 'Thunderclap', anim: 'tornado', points: 4800, time: 1.6 },
+    ],
+  },
+  {
+    id: 'fern',
+    name: 'Fern Lindqvist',
+    nick: 'Featherweight',
+    from: 'Tromsø, Norway',
+    discipline: 'board',
+    stats: { speed: 3, edge: 5, air: 10, tricks: 8, stability: 4, boost: 4 },
+    skin: 0xfbe0cf,
+    hair: 0xf2e3a0,
+    build: 0.9,
+    bio: 'Hangs in the air so long the birds ask for rent. Slowest rider on the mountain, highest rider over it.',
+    shout: 'Up here!',
+    unlock: 8,
+    outfits: [
+      o('Northern', 0x7fd3ff, 0xf7f7ff, 0x2a5d9f, 'pony', 0xf2e3a0, { kind: 'free' }),
+      o('Fjord', 0x2a5d9f, 0xb6e3ff, 0xffffff, 'beanie', 0xd0f0ff, { kind: 'golds', n: 2 }),
+      o('Aurora', 0x8a5cff, 0x18123a, 0x4dffb5, 'helmet', 0x4dffb5, { kind: 'book', pct: 40 }),
+      o('Swan', 0xffffff, 0xeef4ff, 0xffc83d, 'pony', 0xffffff, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Paper Plane', anim: 'superman', points: 3400, time: 1.2 },
+      { name: 'Snow Angel', anim: 'splits', points: 3800, time: 1.3 },
+      { name: 'Midnight Sun', anim: 'helicopter', points: 4300, time: 1.5 },
+      { name: 'Valkyrie', anim: 'tornado', points: 5200, time: 1.8 },
+    ],
+  },
+  {
+    id: 'mach',
+    name: 'Marco Bellini',
+    nick: 'Mach',
+    from: 'Cortina, Italy',
+    discipline: 'ski',
+    stats: { speed: 10, edge: 7, air: 3, tricks: 3, stability: 6, boost: 7 },
+    skin: 0xe6b894,
+    hair: 0x2a1a12,
+    build: 1.0,
+    bio: 'Former downhill champion who got bored of gates. Still tucks on every straight out of habit.',
+    shout: 'Bellissimo!',
+    unlock: 0,
+    outfits: [
+      o('Tricolore', 0x009246, 0xf1f2f1, 0xce2b37, 'helmet', 0xce2b37, { kind: 'free' }),
+      o('Speedsuit', 0xffd400, 0x111111, 0xff2a2a, 'helmet', 0x111111, { kind: 'golds', n: 2 }),
+      o('Espresso', 0x4b2e20, 0xd8c3a5, 0xffffff, 'cap', 0x4b2e20, { kind: 'book', pct: 40 }),
+      o('Gran Premio', 0xd4af37, 0x1b1b1b, 0xffffff, 'helmet', 0xd4af37, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Sonic Boom', anim: 'superman', points: 3000, time: 1.1 },
+      { name: 'Pit Stop', anim: 'cannonball', points: 3300, time: 1.2 },
+      { name: 'Chequered Flag', anim: 'splits', points: 3700, time: 1.3 },
+      { name: 'Mach Five', anim: 'tornado', points: 4400, time: 1.6 },
+    ],
+  },
+  {
+    id: 'priya',
+    name: 'Priya Nair',
+    nick: 'Pirouette',
+    from: 'Bengaluru, India',
+    discipline: 'ski',
+    stats: { speed: 4, edge: 8, air: 6, tricks: 9, stability: 4, boost: 4 },
+    skin: 0xa8714f,
+    hair: 0x0f0a08,
+    build: 0.93,
+    bio: 'Trained as a classical dancer, then discovered skis. Every run is choreography. Every landing is a bow.',
+    shout: 'And... scene!',
+    unlock: 0,
+    outfits: [
+      o('Marigold', 0xffa31a, 0x3a1f5c, 0xff3d7f, 'pony', 0x0f0a08, { kind: 'free' }),
+      o('Peacock', 0x0aa39a, 0x1b2a6b, 0xffd23f, 'beanie', 0x1b2a6b, { kind: 'golds', n: 2 }),
+      o('Ballet', 0xffd6e8, 0xffffff, 0xc77dff, 'bun', 0x0f0a08, { kind: 'book', pct: 40 }),
+      o('Prima Gold', 0xffcf33, 0xfff3d6, 0xff3d7f, 'bun', 0xffcf33, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Grand Jeté', anim: 'splits', points: 3500, time: 1.1 },
+      { name: 'Pirouette Storm', anim: 'tornado', points: 4000, time: 1.3 },
+      { name: 'Swan Lake', anim: 'superman', points: 4300, time: 1.4 },
+      { name: 'Encore', anim: 'moonwalk', points: 5000, time: 1.6 },
+    ],
+  },
+  {
+    id: 'olaf',
+    name: 'Olaf Brennheim',
+    nick: 'The Ox',
+    from: 'Innsbruck, Austria',
+    discipline: 'ski',
+    stats: { speed: 7, edge: 2, air: 3, tricks: 3, stability: 10, boost: 7 },
+    skin: 0xf0c1a0,
+    hair: 0xb5651d,
+    build: 1.15,
+    bio: 'Big-mountain legend with a beard you could lose a snowball in. Turns like a cargo ship; nothing knocks him over.',
+    shout: 'Ja! Wunderbar!',
+    unlock: 0,
+    outfits: [
+      o('Alpine', 0x2e7d32, 0xc62828, 0xffffff, 'beanie', 0xc62828, { kind: 'free' }),
+      o('Lederhosen', 0x6d4c41, 0x3e2723, 0x9ccc65, 'cap', 0x2e7d32, { kind: 'golds', n: 2 }),
+      o('Yeti Hunter', 0xeeeeee, 0x5d6d7e, 0x1e88e5, 'helmet', 0xeeeeee, { kind: 'book', pct: 40 }),
+      o('Golden Ox', 0xe6b422, 0x4e342e, 0xffffff, 'beanie', 0xe6b422, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Avalanche', anim: 'cannonball', points: 3200, time: 1.2 },
+      { name: 'Yodel Ay', anim: 'handplant', points: 3600, time: 1.4 },
+      { name: 'Bratwurst Barrel', anim: 'boardSpin', points: 3900, time: 1.4 },
+      { name: 'Mountain King', anim: 'superman', points: 4500, time: 1.6 },
+    ],
+  },
+  {
+    id: 'skye',
+    name: 'Skye Delacroix',
+    nick: 'Firecracker',
+    from: 'Marseille, France',
+    discipline: 'ski',
+    stats: { speed: 5, edge: 3, air: 9, tricks: 8, stability: 2, boost: 9 },
+    skin: 0xf5d0b5,
+    hair: 0xff5a1f,
+    build: 0.94,
+    bio: 'All gas, no brakes, no fear, no plan. Biggest air on two planks, and the most spectacular wipeouts.',
+    shout: 'Allez, BOOM!',
+    unlock: 5,
+    outfits: [
+      o('Firecracker', 0xff2d55, 0x1c1c1c, 0xffd60a, 'helmet', 0xffd60a, { kind: 'free' }),
+      o('Riviera', 0x3a86ff, 0xffffff, 0xff006e, 'cap', 0xffffff, { kind: 'golds', n: 2 }),
+      o('Punk', 0x111111, 0x7a0026, 0x39ff14, 'mohawk', 0x39ff14, { kind: 'book', pct: 40 }),
+      o('Supernova', 0xffbe0b, 0xff006e, 0xffffff, 'mohawk', 0xffbe0b, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Bottle Rocket', anim: 'helicopter', points: 3400, time: 1.1 },
+      { name: 'Catherine Wheel', anim: 'boardSpin', points: 3900, time: 1.3 },
+      { name: 'Grand Finale', anim: 'tornado', points: 4600, time: 1.5 },
+      { name: 'Big Bang', anim: 'splits', points: 5400, time: 1.8 },
+    ],
+  },
+  {
+    id: 'tavi',
+    name: 'Tavi Kahale',
+    nick: 'Tsunami',
+    from: 'Hilo, Hawaiʻi',
+    discipline: 'ski',
+    stats: { speed: 5, edge: 9, air: 4, tricks: 4, stability: 6, boost: 10 },
+    skin: 0x9c6644,
+    hair: 0x1a1110,
+    build: 1.05,
+    bio: 'Big-wave surfer who skis the mountain like a swell: carving, pumping, riding a boost wave forever.',
+    shout: 'Shoots, brah!',
+    unlock: 12,
+    outfits: [
+      o('Hibiscus', 0xff5d73, 0x0081a7, 0xfed9b7, 'buzz', 0x1a1110, { kind: 'free' }),
+      o('Reef', 0x00afb9, 0xf07167, 0xffffff, 'cap', 0xf07167, { kind: 'golds', n: 2 }),
+      o('Lava Flow', 0x3d0c02, 0x141414, 0xff5400, 'helmet', 0xff5400, { kind: 'book', pct: 40 }),
+      o('Big Kahuna', 0xffd166, 0x06d6a0, 0xffffff, 'buzz', 0x1a1110, { kind: 'allGold' }),
+    ],
+    ubers: [
+      { name: 'Barrel Roll', anim: 'cannonball', points: 3200, time: 1.1 },
+      { name: 'Hang Ten', anim: 'superman', points: 3600, time: 1.3 },
+      { name: 'Riptide', anim: 'tornado', points: 4100, time: 1.4 },
+      { name: 'Tsunami', anim: 'moonwalk', points: 4900, time: 1.7 },
+    ],
+  },
+];
+
+export const riderById = (id: string): Rider => RIDERS.find((r) => r.id === id) ?? RIDERS[0];

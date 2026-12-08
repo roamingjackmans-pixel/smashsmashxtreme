@@ -1,0 +1,959 @@
+// One run down a mountain: the riders, their physics and tricks, item boxes, items in flight, places and the clock.
+// The same code runs every rider; `local` riders are simulated here (you, and the bots when you host), the others are
+// moved by network snapshots (net/online.ts).
+import type { Course, EventKind } from '../data/courses';
+import { withGear } from '../data/gear';
+import { riderById, type Rider, type Stats } from '../data/riders';
+import { GRAB_NAMES, GRAB_POINTS, spinPoints, XTREME } from '../data/tricks';
+import { Track, rng, WALL } from './track';
+
+export interface Input {
+  steer: number;
+  up: number;
+  jump: boolean;
+  grabs: number;
+  boost: boolean;
+  item: boolean;
+  shove: boolean;
+}
+export const noInput = (): Input => ({ steer: 0, up: 0, jump: false, grabs: 0, boost: false, item: false, shove: false });
+
+export type ItemKind = 'snowball' | 'mine' | 'avalanche' | 'yeti' | 'rocket' | 'shield' | 'blizzard';
+export const ITEM_INFO: Record<ItemKind, { name: string; icon: string; tip: string }> = {
+  snowball: { name: 'Snowball x3', icon: '❄️', tip: 'Fires forward and homes in a little' },
+  mine: { name: 'Ice Patch', icon: '🧊', tip: 'Drops behind you' },
+  avalanche: { name: 'Avalanche', icon: '⛄', tip: 'A giant snowball rolls down the whole course' },
+  yeti: { name: 'Yeti Call', icon: '🦍', tip: 'A yeti jumps the leader' },
+  rocket: { name: 'Rocket', icon: '🚀', tip: 'A huge burst of speed' },
+  shield: { name: 'Bubble', icon: '🫧', tip: 'Blocks the next hit' },
+  blizzard: { name: 'Blizzard', icon: '🌨️', tip: 'Whites out and slows everyone ahead' },
+};
+
+export interface RState {
+  idx: number;
+  riderId: string;
+  rider: Rider;
+  name: string;
+  outfit: number;
+  gear: string;
+  stats: Stats;
+  local: boolean;
+  human: boolean;
+  bot: boolean;
+  /** userId online, '' offline */
+  owner: string;
+  skill: number;
+  s: number;
+  x: number;
+  y: number;
+  vy: number;
+  v: number;
+  head: number;
+  grounded: boolean;
+  charge: number;
+  airT: number;
+  spin: number;
+  spinV: number;
+  spinHeld: boolean;
+  flip: number;
+  flipV: number;
+  flipHeld: boolean;
+  grab: number;
+  grabsUsed: number[];
+  grabTime: number;
+  uber: number;
+  uberT: number;
+  uberUsed: boolean;
+  crash: number;
+  grind: number;
+  grindT: number;
+  fromRail: boolean;
+  boost: number;
+  boosting: boolean;
+  letters: number;
+  letterPts: number;
+  xtreme: boolean;
+  item: ItemKind | null;
+  ammo: number;
+  roll: number;
+  shield: number;
+  spinout: number;
+  rocket: number;
+  blizz: number;
+  shoveCd: number;
+  stumble: number;
+  padCd: number;
+  score: number;
+  chain: number;
+  lastLand: number;
+  finished: boolean;
+  finishT: number;
+  place: number;
+  /** presentation: how far through the current trick pose, wipeout tumble, etc. */
+  lean: number;
+  tumble: number;
+  /** variety: how often each trick name was landed this run */
+  seen: Map<string, number>;
+  jumpWas: boolean;
+  itemWas: boolean;
+  shoveWas: boolean;
+  /** interpolation targets for remote riders */
+  net?: { t: number; s: number; x: number; y: number; head: number; v: number }[];
+  /** bot brain memory */
+  brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: boolean; targetX: number; itemWait: number };
+}
+
+export interface Proj {
+  id: number;
+  kind: 'snowball' | 'mine' | 'avalanche' | 'yeti';
+  owner: number;
+  s: number;
+  x: number;
+  y: number;
+  v: number;
+  vx: number;
+  ttl: number;
+  r: number;
+  target: number;
+}
+
+export type SimEvent =
+  | { t: 'trick'; r: number; name: string; pts: number; uber: boolean; chain: number; book: string[] }
+  | { t: 'crash'; r: number; lost: number }
+  | { t: 'land'; r: number; hard: number }
+  | { t: 'jump'; r: number }
+  | { t: 'rail'; r: number }
+  | { t: 'letter'; r: number; n: number }
+  | { t: 'xtreme'; r: number }
+  | { t: 'boxpick'; r: number }
+  | { t: 'item'; r: number; item: ItemKind }
+  | { t: 'fire'; r: number; item: ItemKind; proj?: Proj[]; target?: number }
+  | { t: 'hit'; r: number; by: ItemKind | 'shove' | 'hazard'; blocked: boolean }
+  | { t: 'pad'; r: number }
+  | { t: 'finish'; r: number; place: number }
+  | { t: 'bump'; r: number }
+  | { t: 'uberStart'; r: number; name: string };
+
+export interface Entrant {
+  riderId: string;
+  name: string;
+  outfit: number;
+  gear: string;
+  local: boolean;
+  human: boolean;
+  bot: boolean;
+  owner?: string;
+  skill?: number;
+}
+
+const G_AIR = 15;
+const STAT = (s: Stats, k: keyof Stats) => s[k];
+
+export class Sim {
+  track: Track;
+  course: Course;
+  event: EventKind;
+  items: boolean;
+  riders: RState[] = [];
+  projs: Proj[] = [];
+  events: SimEvent[] = [];
+  boxTaken: Float32Array[] = [];
+  t = 0;
+  /** seconds of countdown left (3..0); the clock runs once it is 0 */
+  countdown = 3.6;
+  clock = 0;
+  timeLimit = 0;
+  over = false;
+  nextProj = 1;
+  humanS = -1e9;
+  rnd: () => number;
+  /** called when a local rider fires something, so the network can tell everyone */
+  onFire?: (e: SimEvent & { t: 'fire' }) => void;
+  onHit?: (e: SimEvent & { t: 'hit' }, projId: number) => void;
+  /** a hit on a rider someone else simulates (online): their game applies it */
+  onRemoteHit?: (o: RState, by: ItemKind | 'shove' | 'hazard', from: RState | null) => void;
+
+  constructor(course: Course, event: EventKind, items: boolean, entrants: Entrant[], seed = 1) {
+    this.course = course;
+    this.event = event;
+    this.items = items;
+    this.track = new Track(course, event, items);
+    this.rnd = rng(seed);
+    this.timeLimit = event === 'showoff' ? course.showoffTime : 0;
+    this.boxTaken = this.track.boxes.map((b) => new Float32Array(b.xs.length));
+    const n = entrants.length;
+    entrants.forEach((e, i) => {
+      const rider = riderById(e.riderId);
+      const row = Math.floor(i / 4);
+      const col = i % 4;
+      const x = (col - 1.5) * 3.2 + (row % 2) * 1.6;
+      const s0 = 14 - row * 5;
+      this.riders.push({
+        idx: i,
+        riderId: rider.id,
+        rider,
+        name: e.name,
+        outfit: e.outfit,
+        gear: e.gear,
+        stats: withGear(rider.stats, e.gear),
+        local: e.local,
+        human: e.human,
+        bot: e.bot,
+        owner: e.owner ?? '',
+        skill: e.skill ?? 0.6,
+        s: s0,
+        x,
+        y: this.track.groundY(s0, x),
+        vy: 0,
+        v: 0,
+        head: 0,
+        grounded: true,
+        charge: 0,
+        airT: 0,
+        spin: 0,
+        spinV: 0,
+        spinHeld: false,
+        flip: 0,
+        flipV: 0,
+        flipHeld: false,
+        grab: 0,
+        grabsUsed: [],
+        grabTime: 0,
+        uber: -1,
+        uberT: 0,
+        uberUsed: false,
+        crash: 0,
+        grind: -1,
+        grindT: 0,
+        fromRail: false,
+        boost: 0.25,
+        boosting: false,
+        letters: 0,
+        letterPts: 0,
+        xtreme: false,
+        item: null,
+        ammo: 0,
+        roll: 0,
+        shield: 0,
+        spinout: 0,
+        rocket: 0,
+        blizz: 0,
+        shoveCd: 0,
+        stumble: 0,
+        padCd: 0,
+        score: 0,
+        chain: 0,
+        lastLand: -99,
+        finished: false,
+        finishT: 0,
+        place: i + 1,
+        lean: 0,
+        tumble: 0,
+        seen: new Map(),
+        jumpWas: false,
+        itemWas: false,
+        shoveWas: false,
+        brain: { plan: 0, spinDir: 1, flipDir: 0, grab: 1, uber: false, targetX: x, itemWait: 0 },
+      });
+    });
+    void n;
+  }
+
+  emit(e: SimEvent): void {
+    this.events.push(e);
+  }
+
+  // ------------------------------------------------------------------ the step
+
+  step(dt: number, inputs: Map<number, Input>): void {
+    this.t += dt;
+    if (this.countdown > 0) {
+      this.countdown -= dt;
+      // hold the line, but let people pre-wind a jump and wiggle
+      for (const r of this.riders) {
+        const inp = inputs.get(r.idx);
+        r.charge = inp?.jump ? Math.min(1, r.charge + dt * 2) : 0;
+        r.lean += ((inp?.steer ?? 0) - r.lean) * Math.min(1, dt * 8);
+      }
+      return;
+    }
+    if (!this.over) this.clock += dt;
+    this.humanS = -1e9;
+    for (const r of this.riders) if (r.human && !r.finished && r.s > this.humanS) this.humanS = r.s;
+    for (const r of this.riders) {
+      if (!r.local) continue;
+      const inp = inputs.get(r.idx) ?? noInput();
+      if (r.finished) {
+        this.coast(r, dt);
+        continue;
+      }
+      this.ride(r, inp, dt);
+    }
+    this.collideRiders(dt);
+    this.stepProjectiles(dt);
+    this.places();
+    if (this.timeLimit && this.clock >= this.timeLimit) {
+      for (const r of this.riders) if (r.local && !r.finished) this.finish(r);
+    }
+  }
+
+  private coast(r: RState, dt: number): void {
+    r.v = Math.max(0, r.v - 14 * dt);
+    r.s += r.v * dt;
+    r.x *= 1 - dt;
+    r.y = this.track.groundY(r.s, r.x);
+    r.grounded = true;
+    r.crash = 0;
+    r.spin = r.flip = 0;
+    r.grab = 0;
+    r.uber = -1;
+  }
+
+  private ride(r: RState, inp: Input, dt: number): void {
+    const T = this.track;
+    const st = r.stats;
+    let vmax = 25 + STAT(st, 'speed') * 1.0;
+    if (r.bot) {
+      vmax *= 0.9 + 0.1 * r.skill;
+      // keep the pack near the people: bots far ahead ease off, bots far behind push
+      if (this.humanS > -1e8) {
+        const gap = r.s - this.humanS;
+        if (gap > 60) vmax *= Math.max(0.86, 1 - (gap - 60) * 0.0012);
+        else if (gap < -60) vmax *= Math.min(1.08, 1 + (-gap - 60) * 0.0008);
+      }
+    }
+    const w = T.wAt(r.s);
+    for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd'] as const) r[k] = Math.max(0, r[k] - dt);
+    if (r.roll > 0) {
+      r.roll -= dt;
+      if (r.roll <= 0) this.emit({ t: 'item', r: r.idx, item: r.item! });
+    }
+
+    // wiped out: tumble, slide, get back up
+    if (r.crash > 0) {
+      r.crash -= dt;
+      r.tumble += dt;
+      r.v = Math.max(4, r.v - 18 * dt);
+      r.s += r.v * dt;
+      r.y = T.groundY(r.s, r.x);
+      r.grounded = true;
+      r.vy = 0;
+      if (r.crash <= 0) {
+        r.tumble = 0;
+        r.head = 0;
+      }
+      return;
+    }
+
+    // boost
+    const wantBoost = inp.boost && r.uber < 0 && !(inp.grabs && !r.grounded);
+    r.boosting = false;
+    let boostAcc = 0;
+    if (wantBoost && (r.xtreme || r.boost > 0.01) && r.spinout <= 0) {
+      r.boosting = true;
+      if (!r.xtreme) r.boost = Math.max(0, r.boost - dt * (0.42 - STAT(st, 'boost') * 0.022));
+      boostAcc = 13;
+    }
+    if (r.rocket > 0) boostAcc = Math.max(boostAcc, 26);
+    const cap = vmax + (r.boosting ? 5 + STAT(st, 'boost') * 0.4 : 0) + (r.rocket > 0 ? 12 : 0);
+
+    // shove (a punch at whoever is beside you)
+    if (inp.shove && !r.shoveWas && r.shoveCd <= 0 && r.grounded) {
+      r.shoveCd = 1.2;
+      for (const o of this.riders) {
+        if (o === r || o.finished) continue;
+        if (Math.abs(o.s - r.s) < 3.2 && Math.abs(o.x - r.x) < 2.8) this.applyHit(o, 'shove', r);
+      }
+    }
+    r.shoveWas = inp.shove;
+
+    // items
+    if (inp.item && !r.itemWas && r.item && r.roll <= 0) this.useItem(r);
+    r.itemWas = inp.item;
+
+    if (r.grind >= 0) this.rideRail(r, inp, dt, vmax, boostAcc);
+    else if (r.grounded) this.rideGround(r, inp, dt, vmax, cap, boostAcc, w);
+    else this.rideAir(r, inp, dt, w);
+
+    // the sides of the course
+    const lim = w + WALL;
+    if (Math.abs(r.x) > lim) {
+      r.x = Math.sign(r.x) * lim;
+      if (Math.sign(r.head) === Math.sign(r.x)) r.head = -r.head * 0.35;
+      r.v *= 0.93;
+      if (r.grounded) this.emit({ t: 'bump', r: r.idx });
+    }
+
+    // boost pads
+    for (const p of T.pads) {
+      if (Math.abs(p.s - r.s) < 2.2 && Math.abs(p.x - r.x) < 2.6 && r.grounded && r.padCd <= 0) {
+        r.v = Math.max(r.v, Math.min(cap + 7, r.v + 7));
+        r.padCd = 0.5;
+        this.emit({ t: 'pad', r: r.idx });
+      }
+    }
+    // item boxes
+    if (this.items) {
+      T.boxes.forEach((b, bi) => {
+        if (Math.abs(b.s - r.s) > 2) return;
+        b.xs.forEach((bx, k) => {
+          if (this.boxTaken[bi][k] > this.t) return;
+          if (Math.abs(bx - r.x) < 1.9 && r.y < T.baseY(b.s, bx) + 3.4) {
+            this.boxTaken[bi][k] = this.t + 3;
+            if (!r.item) {
+              r.item = this.rollItem(r);
+              r.ammo = r.item === 'snowball' ? 3 : 1;
+              r.roll = 1.1;
+            }
+            this.emit({ t: 'boxpick', r: r.idx });
+          }
+        });
+      });
+    }
+    // hazards
+    for (const h of T.hazards) {
+      if (Math.abs(h.s - r.s) < h.r + 0.6 && Math.abs(h.x - r.x) < h.r + 0.5 && r.y < T.baseY(h.s, h.x) + 2.2) {
+        if (r.v > 14) this.applyHit(r, 'hazard', null);
+        else {
+          r.x += Math.sign(r.x - h.x || 1) * 0.6;
+          r.v *= 0.8;
+        }
+      }
+    }
+    // finish
+    if (r.s >= T.length) this.finish(r);
+  }
+
+  private rideGround(r: RState, inp: Input, dt: number, vmax: number, cap: number, boostAcc: number, w: number): void {
+    const T = this.track;
+    const st = r.stats;
+    const grade = T.gradeAt(r.s);
+    const tuck = inp.up > 0.3 && Math.abs(inp.steer) < 0.5;
+    const brake = inp.up < -0.3;
+    // the pull of the slope against drag that tops out near vmax on an average slope
+    const pull = 9.8 * grade * 1.7;
+    const drag = (9.8 * 0.21 * 1.7 + 2) / (vmax * vmax);
+    let acc = pull + 2 - drag * r.v * r.v * (tuck ? 0.85 : 1) - (brake ? 14 : 0) + boostAcc;
+    if (r.spinout > 0) acc -= 16;
+    if (r.blizz > 0) acc -= 5;
+    if (r.stumble > 0) acc -= 8;
+    // carving scrubs speed: less for a good edger
+    const turnRate = 1.25 + STAT(st, 'edge') * 0.2 + (r.rider.discipline === 'ski' ? 0.25 : 0);
+    const steer = r.spinout > 0 ? Math.sin(this.t * 20) : inp.steer;
+    r.head += steer * turnRate * dt;
+    // the board settles back toward the fall line
+    r.head -= r.head * (inp.steer === 0 ? 2.2 : 0.6) * dt;
+    r.head = Math.max(-1.25, Math.min(1.25, r.head));
+    acc -= Math.abs(r.head) * Math.abs(r.head) * (9 - STAT(st, 'edge') * 0.55);
+    r.v = Math.max(0, r.v + acc * dt);
+    if (r.v > cap) r.v += (cap - r.v) * Math.min(1, dt * 2.5);
+    r.lean += (steer - r.lean) * Math.min(1, dt * 7);
+
+    // a pre-wound jump: crouch while holding, pop on release
+    let pop = 0;
+    if (inp.jump) r.charge = Math.min(1, r.charge + dt * 1.8);
+    else if (r.jumpWas && r.charge > 0) {
+      pop = (4 + r.charge * 6) * (0.8 + STAT(st, 'air') * 0.04);
+      r.charge = 0;
+    }
+    r.jumpWas = inp.jump;
+
+    const prevY = r.y;
+    r.s += r.v * Math.cos(r.head) * dt;
+    r.x += r.v * Math.sin(r.head) * dt;
+    const gy = T.groundY(r.s, r.x);
+    // how fast the ground under us rises or falls (a step up onto a ramp's side is not a launch)
+    const gvy = Math.max(-40, Math.min(r.v * 0.75, (gy - prevY) / dt));
+    // the ground falls away faster than gravity can follow (a ramp lip, a crest): we fly
+    const follow = prevY + r.vy * dt - 0.5 * G_AIR * dt * dt;
+    if (pop > 0 || gy < follow - 0.12) {
+      r.grounded = false;
+      r.vy = (pop > 0 ? Math.max(r.vy, gvy * 0.6) + pop : r.vy) * (r.vy > 0 ? 0.85 + STAT(st, 'air') * 0.04 : 1);
+      r.y = Math.max(prevY, gy);
+      this.takeOff(r);
+      this.emit({ t: 'jump', r: r.idx });
+      return;
+    }
+    r.y = gy;
+    r.vy = gvy;
+    // rails: hop on if you jump next to one
+    if (inp.jump) this.tryRail(r, true);
+    void w;
+  }
+
+  private takeOff(r: RState): void {
+    r.airT = 0;
+    r.spin = 0;
+    r.flip = 0;
+    r.spinV = 0;
+    r.flipV = 0;
+    r.grab = 0;
+    r.grabsUsed = [];
+    r.grabTime = 0;
+    r.uber = -1;
+    r.uberT = 0;
+    r.uberUsed = false;
+  }
+
+  private rideAir(r: RState, inp: Input, dt: number, w: number): void {
+    const T = this.track;
+    const st = r.stats;
+    r.airT += dt;
+    const floaty = 1.08 - STAT(st, 'air') * 0.022;
+    r.vy -= G_AIR * floaty * dt;
+    r.s += r.v * Math.cos(r.head) * dt;
+    r.x += (r.v * Math.sin(r.head) + inp.steer * (r.uber >= 0 ? 0 : 1.5)) * dt;
+    r.v -= r.v * 0.02 * dt;
+    r.y += r.vy * dt;
+    r.head -= r.head * 1.2 * dt;
+
+    // uber: XTREME + boost + a grab button
+    const tr = STAT(st, 'tricks');
+    if (r.xtreme && r.uber < 0 && !r.uberUsed && inp.boost && inp.grabs) {
+      const bit = inp.grabs & 1 ? 0 : inp.grabs & 2 ? 1 : inp.grabs & 4 ? 2 : 3;
+      r.uber = bit;
+      r.uberT = 0;
+      r.uberUsed = true;
+      this.emit({ t: 'uberStart', r: r.idx, name: r.rider.ubers[bit].name });
+    }
+    if (r.uber >= 0) {
+      r.uberT += dt * (0.85 + tr * 0.03);
+    } else {
+      // spins: hold left/right; let go and it finishes to the next half turn
+      const spinRate = 5 + tr * 0.6;
+      if (Math.abs(inp.steer) > 0.3) {
+        r.spinV = Math.sign(inp.steer) * spinRate;
+        r.spinHeld = true;
+      } else if (r.spinHeld) {
+        r.spinHeld = false;
+      }
+      if (r.spinV !== 0) {
+        const next = r.spin + r.spinV * dt;
+        if (!r.spinHeld) {
+          const target = r.spinV > 0 ? Math.ceil(r.spin / Math.PI - 0.02) * Math.PI : Math.floor(r.spin / Math.PI + 0.02) * Math.PI;
+          if ((r.spinV > 0 && next >= target) || (r.spinV < 0 && next <= target)) {
+            r.spin = target;
+            r.spinV = 0;
+          } else r.spin = next;
+        } else r.spin = next;
+      }
+      // flips: hold up (front) or down (back); let go and it finishes the turn
+      const flipRate = 4 + tr * 0.38;
+      if (Math.abs(inp.up) > 0.5) {
+        r.flipV = Math.sign(inp.up) * flipRate;
+        r.flipHeld = true;
+      } else if (r.flipHeld) r.flipHeld = false;
+      if (r.flipV !== 0) {
+        const next = r.flip + r.flipV * dt;
+        if (!r.flipHeld) {
+          const target = r.flipV > 0 ? Math.ceil(r.flip / (2 * Math.PI) - 0.02) * 2 * Math.PI : Math.floor(r.flip / (2 * Math.PI) + 0.02) * 2 * Math.PI;
+          if ((r.flipV > 0 && next >= target) || (r.flipV < 0 && next <= target)) {
+            r.flip = target;
+            r.flipV = 0;
+          } else r.flip = next;
+        } else r.flip = next;
+      }
+      // grabs
+      r.grab = inp.grabs & 15;
+      if (r.grab) {
+        if (!r.grabsUsed.includes(r.grab)) r.grabsUsed.push(r.grab);
+        r.grabTime += dt;
+      }
+    }
+    // rails catch you on the way down
+    if (r.vy < 0) this.tryRail(r, false);
+    if (r.grind >= 0) return;
+
+    const gy = T.groundY(r.s, r.x);
+    if (r.y <= gy) this.land(r, gy);
+    void w;
+  }
+
+  private tryRail(r: RState, fromGround: boolean): void {
+    const T = this.track;
+    for (let i = 0; i < T.rails.length; i++) {
+      const rl = T.rails[i];
+      if (r.s < rl.s0 || r.s > rl.s1 - 3) continue;
+      const rx = T.railX(rl, r.s);
+      if (Math.abs(rx - r.x) > 1.1) continue;
+      const ry = T.baseY(r.s, rx) + rl.h;
+      if (fromGround || (r.y < ry + 1.0 && r.y > ry - 0.8)) {
+        if (!fromGround) this.land(r, ry, true);
+        if (r.crash > 0) return;
+        r.grind = i;
+        r.grindT = 0;
+        r.grounded = false;
+        r.x = rx;
+        r.y = ry;
+        r.head = 0;
+        this.emit({ t: 'rail', r: r.idx });
+        return;
+      }
+    }
+  }
+
+  private rideRail(r: RState, inp: Input, dt: number, vmax: number, boostAcc: number): void {
+    const T = this.track;
+    const rl = T.rails[r.grind];
+    r.grindT += dt;
+    const grade = T.gradeAt(r.s);
+    r.v = Math.min(vmax + 4, r.v + (9.8 * grade * 1.4 + boostAcc * 0.5 - 1) * dt);
+    r.s += r.v * dt;
+    r.x = T.railX(rl, r.s);
+    r.y = T.baseY(r.s, r.x) + rl.h;
+    r.lean = Math.sin(this.t * 9) * 0.25 + inp.steer * 0.5;
+    // grinding builds boost and points
+    r.boost = Math.min(1, r.boost + dt * 0.18);
+    this.addLetterPts(r, dt * 400);
+    const off = r.s >= rl.s1 || (inp.jump && !r.jumpWas && r.grindT > 0.2);
+    r.jumpWas = inp.jump;
+    if (off) {
+      const pts = Math.round(200 + r.grindT * 350);
+      const book = ['r-grind'];
+      if (r.grindT >= 3) book.push('r-long');
+      r.grind = -1;
+      r.grounded = false;
+      r.vy = 6.5;
+      this.takeOff(r);
+      r.fromRail = true;
+      this.bank(r, `${r.grindT >= 3 ? 'Long ' : ''}Rail Grind`, pts, book, false);
+      this.emit({ t: 'jump', r: r.idx });
+    }
+  }
+
+  private land(r: RState, gy: number, onRail = false): void {
+    const st = r.stats;
+    const tol = 0.5 + STAT(st, 'stability') * 0.045;
+    const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
+    const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
+    const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time;
+    const grabbing = r.grab !== 0 && STAT(st, 'stability') < 7;
+    const bad = spinErr > tol || flipErr > tol * 1.1 || uberUnfinished || grabbing;
+    r.y = gy;
+    r.grounded = !onRail;
+    const hard = Math.min(1, Math.max(0, -r.vy / 22));
+    r.vy = 0;
+    if (bad && r.airT > 0.15) {
+      this.wipeout(r);
+      return;
+    }
+    // the tricks of this jump
+    const parts: string[] = [];
+    const book: string[] = [];
+    let pts = 0;
+    const spinDeg = Math.round(Math.abs(r.spin) / Math.PI) * 180;
+    const flips = Math.round(Math.abs(r.flip) / (2 * Math.PI));
+    if (r.uber >= 0) {
+      const u = r.rider.ubers[r.uber];
+      pts += u.points;
+      parts.push(u.name);
+      book.push(`u${r.uber}`);
+    }
+    if (flips > 0) {
+      const dir = r.flip > 0 ? 'Front' : 'Back';
+      const cork = spinDeg >= 540;
+      parts.push(cork ? `${flips > 1 ? 'Double ' : ''}Cork` : `${flips === 1 ? '' : flips === 2 ? 'Double ' : 'Triple '}${dir} Flip`);
+      pts += 500 * flips * flips + (cork ? 600 : 0);
+      book.push(flips >= 3 ? 'f-triple' : flips === 2 ? (dir === 'Front' ? 'f-dfront' : 'f-dback') : dir === 'Front' ? 'f-front' : 'f-back');
+      if (flips >= 2) book.push(dir === 'Front' ? 'f-front' : 'f-back');
+      if (cork) book.push('f-cork');
+    }
+    if (spinDeg >= 180) {
+      const side = r.rider.discipline === 'board' ? (r.spin > 0 ? 'Backside ' : 'Frontside ') : '';
+      parts.push(`${side}${spinDeg}`);
+      pts += spinPoints(Math.min(spinDeg, 1440)) + Math.max(0, spinDeg - 1440) * 2;
+      book.push(`s${Math.min(1440, spinDeg)}`);
+      if (r.fromRail) book.push('r-spin');
+    }
+    for (const g of r.grabsUsed) {
+      parts.push(GRAB_NAMES[r.rider.discipline][g] ?? 'Grab');
+      pts += GRAB_POINTS[g] ?? 150;
+      book.push(`g${g}`);
+    }
+    pts += Math.round(r.grabTime * 260);
+    r.fromRail = false;
+    if (pts > 0 && r.airT > 0.25) {
+      pts = Math.round(pts * (1 + r.stats.tricks * 0.03));
+      this.bank(r, parts.join(' + '), pts, book, r.uber >= 0);
+    }
+    r.spin = r.flip = 0;
+    r.spinV = r.flipV = 0;
+    r.grab = 0;
+    r.uber = -1;
+    this.emit({ t: 'land', r: r.idx, hard });
+  }
+
+  /** points are banked: variety, chains, boost, the XTREME letters */
+  private bank(r: RState, name: string, base: number, book: string[], uber: boolean): void {
+    const seen = r.seen.get(name) ?? 0;
+    r.seen.set(name, seen + 1);
+    const variety = Math.max(0.3, 1 - seen * 0.2);
+    const chain = this.t - r.lastLand < 2.6 ? r.chain + 1 : 0;
+    r.chain = chain;
+    r.lastLand = this.t;
+    const mult = 1 + Math.min(chain, 8) * 0.25;
+    const pts = Math.round(base * variety * mult);
+    r.score += pts;
+    r.boost = Math.min(1, r.boost + pts * 0.00011 * (0.6 + r.stats.boost * 0.07));
+    this.addLetterPts(r, pts);
+    this.emit({ t: 'trick', r: r.idx, name, pts, uber, chain, book });
+  }
+
+  private addLetterPts(r: RState, pts: number): void {
+    if (r.xtreme) return;
+    r.letterPts += pts * (0.7 + r.stats.boost * 0.05);
+    while (r.letterPts >= 3800 && r.letters < XTREME.length) {
+      r.letterPts -= 3800;
+      r.letters++;
+      this.emit({ t: 'letter', r: r.idx, n: r.letters });
+      if (r.letters >= XTREME.length) {
+        r.xtreme = true;
+        r.boost = 1;
+        this.emit({ t: 'xtreme', r: r.idx });
+      }
+    }
+  }
+
+  private wipeout(r: RState): void {
+    const lost = 0;
+    r.crash = 1.6 - r.stats.stability * 0.06;
+    r.tumble = 0;
+    r.grounded = true;
+    r.grind = -1;
+    r.spin = r.flip = 0;
+    r.spinV = r.flipV = 0;
+    r.grab = 0;
+    r.uber = -1;
+    r.chain = 0;
+    r.v *= 0.45;
+    if (r.xtreme) {
+      r.xtreme = false;
+      r.letters = 0;
+      r.letterPts = 0;
+      r.boost = Math.min(r.boost, 0.3);
+    } else {
+      r.letters = Math.max(0, r.letters - 1);
+    }
+    this.emit({ t: 'crash', r: r.idx, lost });
+  }
+
+  // ------------------------------------------------------------------ items
+
+  private rollItem(r: RState): ItemKind {
+    const n = this.riders.length;
+    const p = n > 1 ? (r.place - 1) / (n - 1) : 0.5;
+    const table: [ItemKind, number][] = [
+      ['snowball', 1.4 - p * 0.6],
+      ['mine', 1.2 - p * 0.8],
+      ['shield', 0.8],
+      ['rocket', 0.3 + p * 1.4],
+      ['avalanche', 0.15 + p * 0.9],
+      ['yeti', p > 0.4 ? p * 0.9 : 0],
+      ['blizzard', p > 0.3 ? p * 0.6 : 0],
+    ];
+    if (this.event === 'showoff') table.push(['rocket', 0.6]);
+    const tot = table.reduce((a, b) => a + Math.max(0, b[1]), 0);
+    let k = this.rnd() * tot;
+    for (const [it, w] of table) {
+      k -= Math.max(0, w);
+      if (k <= 0) return it;
+    }
+    return 'snowball';
+  }
+
+  useItem(r: RState): void {
+    const it = r.item!;
+    const fire: SimEvent & { t: 'fire' } = { t: 'fire', r: r.idx, item: it };
+    if (it === 'rocket') r.rocket = 2.6;
+    else if (it === 'shield') r.shield = 10;
+    else if (it === 'snowball') fire.proj = [this.newProj('snowball', r, r.s + 2.5, r.x, r.y + 1.2, r.v + 24, 0, 3, 0.9)];
+    else if (it === 'mine') fire.proj = [this.newProj('mine', r, r.s - 3, r.x, this.track.groundY(r.s - 3, r.x), 0, 0, 45, 1.5)];
+    else if (it === 'avalanche') fire.proj = [this.newProj('avalanche', r, r.s + 5, r.x, r.y + 2.5, Math.max(r.v + 10, 34), (this.rnd() - 0.5) * 8, 9, 3.2)];
+    else if (it === 'yeti') {
+      const sorted = [...this.riders].sort((a, b) => a.place - b.place);
+      const target = sorted[0] === r ? sorted[1] : sorted[0];
+      if (target) {
+        fire.target = target.idx;
+        fire.proj = [this.newProj('yeti', r, target.s, target.x, target.y, 0, 0, 1.6, 2)];
+        fire.proj[0].target = target.idx;
+      }
+    } else if (it === 'blizzard') {
+      for (const o of this.riders) if (o !== r && o.s > r.s) this.blizzard(o);
+    }
+    r.ammo--;
+    if (r.ammo <= 0) r.item = null;
+    if (fire.proj) for (const p of fire.proj) this.projs.push(p);
+    this.emit(fire);
+    this.onFire?.(fire);
+  }
+
+  blizzard(o: RState): void {
+    if (o.shield > 0) {
+      o.shield = 0;
+      return;
+    }
+    o.blizz = 3.5;
+  }
+
+  private newProj(kind: Proj['kind'], r: RState, s: number, x: number, y: number, v: number, vx: number, ttl: number, rad: number): Proj {
+    return { id: r.idx * 100000 + this.nextProj++, kind, owner: r.idx, s, x, y, v, vx, ttl, r: rad, target: -1 };
+  }
+
+  /** a projectile someone else fired (online) */
+  addRemoteFire(e: SimEvent & { t: 'fire' }): void {
+    if (e.proj) for (const p of e.proj) if (!this.projs.some((q) => q.id === p.id)) this.projs.push({ ...p });
+    if (e.item === 'blizzard') for (const o of this.riders) if (o.local && o.idx !== e.r && o.s > (this.riders[e.r]?.s ?? 0)) this.blizzard(o);
+    this.emit({ ...e });
+  }
+  removeProj(id: number): void {
+    this.projs = this.projs.filter((p) => p.id !== id);
+  }
+
+  private stepProjectiles(dt: number): void {
+    const T = this.track;
+    for (const p of this.projs) {
+      p.ttl -= dt;
+      if (p.kind === 'snowball') {
+        // home a little on the nearest rider ahead
+        let best: RState | null = null;
+        for (const o of this.riders) if (o.idx !== p.owner && o.s > p.s && o.s - p.s < 70 && (!best || o.s < best.s)) best = o;
+        if (best) p.x += Math.max(-6 * dt, Math.min(6 * dt, best.x - p.x));
+        p.s += p.v * dt;
+        p.y = Math.max(T.groundY(p.s, p.x) + 1, p.y - 2 * dt);
+      } else if (p.kind === 'avalanche') {
+        p.s += p.v * dt;
+        p.x += p.vx * dt;
+        const w = T.wAt(p.s);
+        if (Math.abs(p.x) > w - p.r) {
+          p.x = Math.sign(p.x) * (w - p.r);
+          p.vx = -p.vx;
+        }
+        p.r = Math.min(4.5, p.r + dt * 0.25);
+        p.y = T.groundY(p.s, p.x) + p.r;
+      } else if (p.kind === 'yeti') {
+        const t = this.riders[p.target];
+        if (t) {
+          p.s = t.s;
+          p.x = t.x;
+          p.y = t.y;
+        }
+      }
+    }
+    // hits are decided by whoever simulates the victim
+    for (const p of this.projs) {
+      if (p.ttl <= 0) continue;
+      for (const o of this.riders) {
+        if (!o.local || o.finished) continue;
+        if (p.kind === 'yeti') {
+          if (o.idx === p.target && p.ttl <= 0.05) {
+            this.applyHit(o, 'yeti', null);
+            p.ttl = 0;
+            this.onHit?.({ t: 'hit', r: o.idx, by: 'yeti', blocked: false }, p.id);
+          }
+          continue;
+        }
+        if (o.idx === p.owner && p.kind !== 'mine') continue;
+        if (o.idx === p.owner && p.kind === 'mine' && p.ttl > 43) continue;
+        const ds = Math.abs(o.s - p.s);
+        const dx = Math.abs(o.x - p.x);
+        const reach = p.r + 0.7;
+        if (ds < reach && dx < reach && Math.abs(o.y + 1 - p.y) < p.r + 1.6) {
+          const blocked = o.shield > 0;
+          this.applyHit(o, p.kind === 'mine' ? 'mine' : p.kind, null);
+          if (p.kind !== 'avalanche') p.ttl = 0;
+          this.onHit?.({ t: 'hit', r: o.idx, by: p.kind === 'mine' ? 'mine' : p.kind, blocked }, p.kind !== 'avalanche' ? p.id : -1);
+        }
+      }
+    }
+    this.projs = this.projs.filter((p) => p.ttl > 0 && p.s < T.length + 50);
+  }
+
+  applyHit(o: RState, by: ItemKind | 'shove' | 'hazard', from: RState | null): void {
+    if (o.crash > 0 || o.finished) return;
+    if (!o.local) {
+      this.onRemoteHit?.(o, by, from);
+      return;
+    }
+    if (o.shield > 0 && by !== 'hazard') {
+      o.shield = 0;
+      this.emit({ t: 'hit', r: o.idx, by, blocked: true });
+      return;
+    }
+    const stab = o.stats.stability;
+    if (by === 'shove') {
+      if (stab >= 9 && from && from.stats.stability < 9) {
+        from.stumble = 0.8;
+        from.v *= 0.85;
+        this.emit({ t: 'hit', r: from.idx, by, blocked: false });
+        return;
+      }
+      o.stumble = 0.9 - stab * 0.05;
+      o.v *= 0.82;
+      o.x += from ? Math.sign(o.x - from.x || 1) * 1.2 : 0;
+    } else if (by === 'snowball' || by === 'mine') {
+      o.spinout = 1.3 - stab * 0.05;
+      o.v *= 0.55;
+      if (!o.grounded) this.wipeout(o);
+    } else {
+      this.wipeout(o);
+      o.crash += by === 'yeti' ? 0.6 : 0.2;
+      o.v *= 0.6;
+    }
+    this.emit({ t: 'hit', r: o.idx, by, blocked: false });
+  }
+
+  // ------------------------------------------------------------------ riders bumping, places, finishing
+
+  private collideRiders(dt: number): void {
+    const rs = this.riders;
+    for (let i = 0; i < rs.length; i++)
+      for (let j = i + 1; j < rs.length; j++) {
+        const a = rs[i];
+        const b = rs[j];
+        if (a.finished || b.finished) continue;
+        const ds = a.s - b.s;
+        const dx = a.x - b.x;
+        if (Math.abs(ds) < 1.4 && Math.abs(dx) < 1.1 && Math.abs(a.y - b.y) < 1.5) {
+          const push = (1.1 - Math.abs(dx)) * 0.5 + 0.05;
+          const wa = b.stats.stability / (a.stats.stability + b.stats.stability);
+          if (a.local) a.x += Math.sign(dx || 1) * push * wa * 2 * dt * 10;
+          if (b.local) b.x -= Math.sign(dx || 1) * push * (1 - wa) * 2 * dt * 10;
+        }
+      }
+  }
+
+  places(): void {
+    const order = [...this.riders].sort((a, b) => {
+      if (a.finished && b.finished) return a.finishT - b.finishT;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.s - a.s;
+    });
+    if (this.event === 'showoff') order.sort((a, b) => b.score - a.score);
+    order.forEach((r, i) => (r.place = i + 1));
+  }
+
+  finish(r: RState): void {
+    if (r.finished) return;
+    r.finished = true;
+    r.finishT = this.clock;
+    r.grind = -1;
+    if (!r.grounded) {
+      r.y = this.track.groundY(r.s, r.x);
+      r.grounded = true;
+    }
+    this.places();
+    this.emit({ t: 'finish', r: r.idx, place: r.place });
+  }
+
+  /** when the player is done, estimate where everyone else would have come in */
+  settle(): void {
+    for (const r of this.riders) {
+      if (r.finished) continue;
+      const left = Math.max(0, this.track.length - r.s);
+      r.finishT = this.clock + left / Math.max(18, r.v * 0.9);
+      r.finished = true;
+    }
+    this.places();
+  }
+}
