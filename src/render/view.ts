@@ -337,11 +337,6 @@ export class View {
       }
       const by = this.bigYetis.get(i);
       if (by) by.g.visible = false;
-      // moon boots: a glow trail in the air
-      if (r.moon > 0 && !r.grounded && Math.random() < 0.8) {
-        T.world(r.s, r.x, r.y + 0.8, tmp);
-        this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 1.5, Math.random(), (Math.random() - 0.5) * 1.5, 0.6, COL.x.setHSL(0.6, 0.6, 0.85));
-      }
       const yaw = T.yawAt(r.s) - r.head;
       const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(r.s)) : Math.atan(T.gradeAt(r.s)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
       m.root.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -396,14 +391,7 @@ export class View {
           this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 3 + side * Math.abs(r.lean) * 4 * Math.cos(yaw), 1.5 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.3 + Math.random() * 0.3, snowC);
         }
       }
-      // a tweaked grab throws sparkles off the board or skis
-      if (r.tweak && r.grab && !r.grounded) {
-        const c = COL.x.setHSL((this.t * 1.5 + i * 0.2) % 1, 1, 0.65);
-        for (let j = 0; j < 3; j++) {
-          T.world(r.s - 0.3, r.x + (Math.random() - 0.5) * 1.2, r.y + 0.3 + Math.random() * 0.6, tmp);
-          this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 4, Math.random() * 2.5, (Math.random() - 0.5) * 4, 0.45, c);
-        }
-      }
+      // (nothing trails behind a rider in the air: it would hide the trick from the camera)
       if (r.grind >= 0 && Math.random() < 0.8) {
         T.world(r.s, r.x, r.y, tmp);
         this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.35, COL.rail);

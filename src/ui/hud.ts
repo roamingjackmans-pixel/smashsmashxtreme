@@ -130,9 +130,16 @@ export class Hud {
       if (flips >= 0.5) bits.push(`${Math.round(flips)} flip${Math.round(flips) === 1 ? '' : 's'}`);
       if (deg >= 180) bits.push(String(deg));
       if (r.grab) bits.push(r.tweak ? '<span class="chain">TWEAKED!</span>' : 'grab!');
-      this.live.innerHTML = bits.join(' · ') + (r.chain > 0 ? ` <span class="chain">x${(1 + Math.min(8, r.chain + 1) * 0.25).toFixed(2)}</span>` : '');
-    } else if (r.grind >= 0) this.live.textContent = `Grinding ${r.grindT.toFixed(1)}s`;
-    else this.live.textContent = '';
+      this.setLive(bits.join(' · ') + (r.chain > 0 ? ` <span class="chain">x${(1 + Math.min(8, r.chain + 1) * 0.25).toFixed(2)}</span>` : ''));
+    } else if (r.grind >= 0) this.setLive(`Grinding ${r.grindT.toFixed(1)}s`);
+    else this.setLive('');
+  }
+
+  private liveText = '';
+  private setLive(html: string): void {
+    if (html === this.liveText) return;
+    this.liveText = html;
+    this.live.innerHTML = html;
   }
 
   trick(name: string, pts: number, uber: boolean, chain: number): void {

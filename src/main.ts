@@ -1135,7 +1135,9 @@ function frame(now: number): void {
     const sim = R.sim;
     if (!R.paused) {
       if (slowmo > 0) slowmo -= dt;
-      acc += slowmo > 0 ? dt * 0.4 : dt;
+      acc += dt;
+      // slow motion runs every step in smaller slices of time (skipping steps instead looked like a frame-rate drop)
+      const timeScale = slowmo > 0 ? 0.4 : 1;
       const mine = readInput();
       let steps = 0;
       while (acc >= STEP && steps < 6) {
@@ -1149,7 +1151,7 @@ function frame(now: number): void {
             inputs.set(r.idx, botInput(sim, r, STEP));
           } else inputs.set(r.idx, r.idx === R.me ? (screenEl && !R.ended ? noInput() : mine) : botInput(sim, r, STEP));
         }
-        sim.step(STEP, inputs);
+        sim.step(STEP * timeScale, inputs);
         for (const e of sim.events) handleEvent(e);
         sim.events.length = 0;
         // a flick happens once, not once per step
