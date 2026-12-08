@@ -79,6 +79,10 @@ export interface RState {
   grabIn: number;
   /** an Uber is being asked for: a moment to let the second button of a pair land (-1 = not waiting) */
   uberWait: number;
+  /** every grab button pressed while an Uber is being asked for */
+  uberBits: number;
+  /** boost / X held last step */
+  boostIn: boolean;
   /** crouched for a jump: where the stick is pointing (wind-up) */
   chSpin: number;
   chFlip: number;
@@ -285,6 +289,8 @@ export class Sim {
         tweakTime: 0,
         grabIn: 0,
         uberWait: -1,
+        uberBits: 0,
+        boostIn: false,
         chSpin: 0,
         chFlip: 0,
         chamber: 0,
@@ -557,7 +563,8 @@ export class Sim {
     // the board settles back toward the fall line
     r.head -= r.head * (inp.steer === 0 ? 2.2 : 0.6) * dt;
     r.head = Math.max(-1.25, Math.min(1.25, r.head));
-    acc -= Math.abs(r.head) * Math.abs(r.head) * (9 - STAT(st, 'edge') * 0.55);
+    // turning across the hill scrubs speed, less as you slow down, so you can never grind to a halt sideways
+    acc -= Math.abs(r.head) * Math.abs(r.head) * (9 - STAT(st, 'edge') * 0.55) * Math.min(1, r.v / 10);
     r.v = Math.max(0, r.v + acc * dt);
     if (r.v > cap) r.v += (cap - r.v) * Math.min(1, dt * 2.5);
     r.lean += (steer - r.lean) * Math.min(1, dt * 7);
@@ -660,12 +667,19 @@ export class Sim {
     const g = resolveGrab(inp.grabs);
     const grabStarted = g !== 0 && r.grabIn === 0;
     r.grabIn = g;
-    if (r.xtreme && r.uber < 0 && !r.uberUsed && inp.boost && grabStarted && r.uberWait < 0) r.uberWait = 0.1;
+    // XTREME lit: X and a grab together call an Uber, whichever was pressed first (after it, X + a grab is a tweak again)
+    const boostStarted = inp.boost && !r.boostIn;
+    r.boostIn = inp.boost;
+    if (r.xtreme && r.uber < 0 && !r.uberUsed && r.uberWait < 0 && inp.boost && (inp.grabs & 15) && (grabStarted || boostStarted)) {
+      r.uberWait = 0.1;
+      r.uberBits = 0;
+    }
     if (r.uberWait >= 0) {
+      r.uberBits |= inp.grabs & 15;
       r.uberWait -= dt;
       if (r.uberWait < 0) {
-        // X + L1, R1, L2, R2, L1+L2 or R1+R2 (L1+R1 and L2+R2 stay grabs)
-        const b = inp.grabs & 15;
+        // X + L1, R1, L2, R2, L1+L2 or R1+R2 (L1+R1 and L2+R2 stay grabs); every button pressed in that moment counts
+        const b = r.uberBits;
         const slot = (b & 5) === 5 && !(b & 10) ? 4 : (b & 10) === 10 && !(b & 5) ? 5 : UBER_BITS.indexOf(b);
         if (slot >= 0 && slot < 6 && r.rider.ubers[slot]) {
           r.uber = slot;
@@ -792,11 +806,16 @@ export class Sim {
       const onStart = r.s - rl.s0 < 6;
       if (fromGround ? onStart || jumping : r.y < ry + 1.4 && r.y > ry - 1.0) {
         if (!fromGround) {
-          const tol = 0.5 + STAT(r.stats, 'stability') * 0.045;
-          const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
-          const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
+          // coming down on a rail catches you: a spin or flip still turning is squared up onto it (SSX-style
+          // forgiving). Only an unfinished Uber, or arriving upside down, falls past it.
+          const flipErr = Math.abs(r.flip + r.flickFlip - Math.round((r.flip + r.flickFlip) / (2 * Math.PI)) * 2 * Math.PI);
           const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time;
-          if (spinErr > tol || flipErr > tol || uberUnfinished || r.spinV !== 0 || r.flipV !== 0) continue;
+          if (uberUnfinished || flipErr > 1.25) continue;
+          r.spin = Math.round((r.spin + r.flickSpin) / Math.PI) * Math.PI;
+          r.flip = Math.round((r.flip + r.flickFlip) / (2 * Math.PI)) * 2 * Math.PI;
+          r.spinV = r.flipV = 0;
+          r.spinHeld = r.flipHeld = false;
+          r.flickSpin = r.flickFlip = 0;
           this.land(r, ry, true);
         }
         if (r.crash > 0) return;

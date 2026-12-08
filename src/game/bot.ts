@@ -67,7 +67,8 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
       tx = Math.max(lo + 2.5, Math.min(hi - 2.5, tx));
     } else b.lane = 0;
     b.targetX += (tx - b.targetX) * Math.min(1, dt * (2 + sk * 4));
-    const desired = Math.atan2(b.targetX - r.x, 14 + r.v * 0.4);
+    // never aim more than ~35 degrees across the hill (that is how a slow rider ends up stopped sideways)
+    const desired = Math.max(-0.6, Math.min(0.6, Math.atan2(b.targetX - r.x, Math.max(22, 14 + r.v * 0.4))));
     inp.steer = Math.max(-1, Math.min(1, (desired - r.head) * 3));
     inp.up = Math.abs(inp.steer) < 0.3 ? 1 : 0;
     // boost on the straights
