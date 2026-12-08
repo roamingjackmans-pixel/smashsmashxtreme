@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import { gearById } from '../data/gear';
 import type { Rider, Uber } from '../data/riders';
+import type { Looks } from '../data/cosmetics';
+import { ACC_BUILD, BOARD_BUILD, CLOTHES_DEF, HEAD_BUILD, SKI_BUILD, type Rig } from './cosmetics';
 
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
@@ -34,22 +36,34 @@ function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeom
   }
   return g;
 }
-const capsule = (r: number, len: number) => cached(`c${r.toFixed(3)}:${len.toFixed(3)}`, () => new THREE.CapsuleGeometry(r, Math.max(0.01, len), 5, 12));
-const rbox = (w: number, h: number, d: number, rad: number) => cached(`b${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}:${rad}`, () => new RoundedBoxGeometry(w, h, d, 3, Math.min(rad, w / 2.01, h / 2.01, d / 2.01)));
-const sphere = (r: number) => cached(`s${r.toFixed(3)}`, () => new THREE.SphereGeometry(r, 22, 16));
-const cylinder = (r0: number, r1: number, h: number, open = false) => cached(`y${r0}:${r1}:${h}:${open}`, () => new THREE.CylinderGeometry(r0, r1, h, 18, 1, open));
+export const capsule = (r: number, len: number) => cached(`c${r.toFixed(3)}:${len.toFixed(3)}`, () => new THREE.CapsuleGeometry(r, Math.max(0.01, len), 5, 12));
+export const rbox = (w: number, h: number, d: number, rad: number) => cached(`b${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}:${rad}`, () => new RoundedBoxGeometry(w, h, d, 3, Math.min(rad, w / 2.01, h / 2.01, d / 2.01)));
+export const sphere = (r: number) => cached(`s${r.toFixed(3)}`, () => new THREE.SphereGeometry(r, 22, 16));
+export const cylinder = (r0: number, r1: number, h: number, open = false) => cached(`y${r0}:${r1}:${h}:${open}`, () => new THREE.CylinderGeometry(r0, r1, h, 18, 1, open));
 
 const smats = new Map<string, THREE.Material>();
-function smat(color: number, o: { map?: THREE.Texture; rough?: number; metal?: number; glow?: number; key?: string } = {}): THREE.MeshStandardMaterial {
+/** something for metal (gold, chrome, disco mirrors) to reflect; set once the renderer exists */
+let envTex: THREE.Texture | null = null;
+export function setEnvMap(t: THREE.Texture): void {
+  envTex = t;
+  for (const m of smats.values()) {
+    const sm = m as THREE.MeshStandardMaterial;
+    if (sm.metalness > 0.3) {
+      sm.envMap = t;
+      sm.needsUpdate = true;
+    }
+  }
+}
+export function smat(color: number, o: { map?: THREE.Texture; rough?: number; metal?: number; glow?: number; key?: string } = {}): THREE.MeshStandardMaterial {
   const k = `${color}:${o.key ?? ''}:${o.rough ?? 0.75}:${o.metal ?? 0}:${o.glow ?? 0}`;
   let m = smats.get(k) as THREE.MeshStandardMaterial | undefined;
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ color: o.map ? 0xffffff : color, map: o.map ?? null, roughness: o.rough ?? 0.75, metalness: o.metal ?? 0, emissive: o.glow ? color : 0, emissiveIntensity: o.glow ?? 0 });
+    m = new THREE.MeshStandardMaterial({ color: o.map ? 0xffffff : color, map: o.map ?? null, roughness: o.rough ?? 0.75, metalness: o.metal ?? 0, emissive: o.glow ? color : 0, emissiveIntensity: o.glow ?? 0, envMap: (o.metal ?? 0) > 0.3 ? envTex : null });
     smats.set(k, m);
   }
   return m;
 }
-function mesh(geo: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {
+export function mesh(geo: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {
   const m = new THREE.Mesh(geo, material);
   m.position.set(x, y, z);
   m.castShadow = true;
@@ -64,7 +78,7 @@ function limb(material: THREE.Material, len: number, r: number): THREE.Group {
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const texs = new Map<string, THREE.Texture>();
-function canvasTex(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.Texture {
+export function canvasTex(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.Texture {
   let t = texs.get(key);
   if (!t) {
     const c = document.createElement('canvas');
@@ -333,8 +347,14 @@ export class RiderModel {
   private tweakV = 0;
   private first = true;
 
-  constructor(rider: Rider, outfitIdx: number, gearId: string) {
-    const of = rider.outfits[outfitIdx] ?? rider.outfits[0];
+  /** parts of the cosmetics that move (a propeller, a cape, a balloon, jetpack flames, wings) */
+  private movers: THREE.Object3D[] = [];
+
+  constructor(rider: Rider, outfitIdx: number, gearId: string, looks?: Looks) {
+    const base = rider.outfits[outfitIdx] ?? rider.outfits[0];
+    // clothes from the Store replace the rider's signature outfit
+    const cd = looks?.clothes ? CLOTHES_DEF[looks.clothes] : undefined;
+    const of = cd ? { ...base, jacket: cd.jacket, pants: cd.pants, accent: cd.accent } : base;
     const gear = gearById(gearId);
     this.ski = rider.discipline === 'ski';
     const k = rider.build;
@@ -344,12 +364,27 @@ export class RiderModel {
     this.spinner.add(this.body, this.boardG);
     this.body.position.y = -0.9;
 
-    const jacketM = smat(of.jacket, { map: jacketTex(rider.id + outfitIdx, of.jacket, of.accent), key: `j${rider.id}${outfitIdx}`, rough: 0.82 });
-    const sleeveM = smat(of.jacket, { rough: 0.82 });
-    const pantsM = smat(of.pants, { map: pantsTex(of.pants), key: `p${of.pants}`, rough: 0.85 });
+    const cid = looks?.clothes ?? '';
+    const fab = { rough: cd?.metal ? 0.3 : 0.82, metal: cd?.metal ?? 0 };
+    const jacketM = cd
+      ? cd.print
+        ? smat(0xffffff, { map: canvasTex('cl:' + cid, 128, 128, cd.print), key: 'clj' + cid, ...fab })
+        : smat(cd.jacket, fab)
+      : smat(of.jacket, { map: jacketTex(rider.id + outfitIdx, of.jacket, of.accent), key: `j${rider.id}${outfitIdx}`, rough: 0.82 });
+    const sleeveM = cd?.print ? jacketM : smat(of.jacket, fab);
+    const pantsM = cd
+      ? cd.pantsPrint
+        ? smat(0xffffff, { map: canvasTex('clp:' + cid, 128, 128, cd.pantsPrint), key: 'clp' + cid, ...fab })
+        : smat(cd.pants, fab)
+      : smat(of.pants, { map: pantsTex(of.pants), key: `p${of.pants}`, rough: 0.85 });
     const accentM = smat(of.accent, { rough: 0.6 });
     const darkM = smat(0x1e1f26, { rough: 0.55 });
     const skinM = smat(rider.skin, { rough: 0.55 });
+    const upM = cd?.bare?.upper ? skinM : sleeveM;
+    const foreM = cd?.bare?.fore ? skinM : sleeveM;
+    const thighM = cd?.bare?.thigh ? skinM : pantsM;
+    const shinM = cd?.bare?.shin ? skinM : pantsM;
+    const rideBuild = looks?.ride ? (this.ski ? SKI_BUILD[looks.ride] : BOARD_BUILD[looks.ride]) : undefined;
 
     // the board or the skis
     const gc = gear?.color ?? 0x666666;
@@ -357,20 +392,26 @@ export class RiderModel {
     if (this.ski) {
       const skiM = smat(gc, { map: deckTex(gc, gs, true), key: `s${gc}${gs}`, rough: 0.35 });
       for (const g of [this.skiL, this.skiR]) {
-        g.add(mesh(rbox(0.1, 0.035, 1.7, 0.016), skiM, 0, -0.1, 0.08));
-        const tip = mesh(rbox(0.1, 0.035, 0.2, 0.016), skiM, 0, -0.07, 0.98);
-        tip.rotation.x = -0.45;
-        g.add(tip);
+        if (rideBuild) (rideBuild as (G: THREE.Group) => void)(g);
+        else {
+          g.add(mesh(rbox(0.1, 0.035, 1.7, 0.016), skiM, 0, -0.1, 0.08));
+          const tip = mesh(rbox(0.1, 0.035, 0.2, 0.016), skiM, 0, -0.07, 0.98);
+          tip.rotation.x = -0.45;
+          g.add(tip);
+        }
         g.add(mesh(rbox(0.12, 0.06, 0.32, 0.02), darkM, 0, -0.06, 0));
         this.boardG.add(g);
       }
     } else {
       const deckM = smat(gc, { map: deckTex(gc, gs, false), key: `d${gc}${gs}`, rough: 0.35 });
-      this.boardG.add(mesh(rbox(0.3, 0.045, 1.5, 0.02), deckM, 0, -0.11, 0));
+      if (rideBuild) (rideBuild as (B: THREE.Group) => void)(this.boardG);
+      else this.boardG.add(mesh(rbox(0.3, 0.045, 1.5, 0.02), deckM, 0, -0.11, 0));
       for (const end of [1, -1]) {
-        const kick = mesh(rbox(0.3, 0.045, 0.24, 0.02), deckM, 0, -0.075, end * 0.84);
-        kick.rotation.x = -end * 0.32;
-        this.boardG.add(kick);
+        if (!rideBuild) {
+          const kick = mesh(rbox(0.3, 0.045, 0.24, 0.02), deckM, 0, -0.075, end * 0.84);
+          kick.rotation.x = -end * 0.32;
+          this.boardG.add(kick);
+        }
         // bindings: base plate and a high-back
         this.boardG.add(mesh(rbox(0.26, 0.05, 0.16, 0.02), darkM, 0, -0.07, end * 0.26));
         const hb = mesh(rbox(0.04, 0.16, 0.14, 0.015), accentM, 0.13, -0.0, end * 0.26);
@@ -385,13 +426,15 @@ export class RiderModel {
     const legX = this.ski ? 0.15 : 0.26;
     this.splay = Math.atan2(legX - hipW, 0.9 * k);
     const mk = (side: number): [THREE.Group, THREE.Group, THREE.Mesh] => {
-      const th = limb(pantsM, 0.46 * k, 0.088 * k);
+      const th = limb(thighM, 0.46 * k, 0.088 * k);
       th.position.set(side * hipW, 0, 0);
-      const sh = limb(pantsM, 0.46 * k, 0.08 * k);
+      const sh = limb(shinM, 0.46 * k, 0.08 * k);
       sh.position.y = -0.46 * k;
+      sh.name = 'shin';
       // a chunky boot with a coloured sole
       const boot = mesh(rbox(0.16 * k, 0.15, 0.3, 0.05), darkM, 0, -0.46 * k, 0.04);
       boot.add(mesh(rbox(0.17 * k, 0.04, 0.32, 0.015), accentM, 0, -0.07, 0));
+      boot.name = side < 0 ? 'footL' : 'footR';
       sh.add(boot);
       th.add(sh);
       this.hips.add(th);
@@ -408,15 +451,19 @@ export class RiderModel {
     const collar = mesh(new THREE.TorusGeometry(0.1 * k, 0.045 * k, 8, 18), sleeveM, 0, 0.63 * k, 0);
     collar.rotation.x = Math.PI / 2;
     this.torso.add(collar);
-    const hood = mesh(sphere(0.15 * k), sleeveM, 0, 0.6 * k, -0.15 * k);
-    hood.scale.set(1.05, 0.75, 0.6);
-    this.torso.add(hood);
-    this.torso.add(mesh(rbox(0.3 * k, 0.34 * k, 0.12 * k, 0.05), darkM, 0, 0.36 * k, -0.2 * k));
-    for (const sx of [-0.11, 0.11]) this.torso.add(mesh(rbox(0.045 * k, 0.44 * k, 0.03, 0.012), darkM, sx * k, 0.38 * k, 0.155 * k));
+    if (!cd?.noHood) {
+      const hood = mesh(sphere(0.15 * k), sleeveM, 0, 0.6 * k, -0.15 * k);
+      hood.scale.set(1.05, 0.75, 0.6);
+      this.torso.add(hood);
+    }
+    if (!cd?.noPack) {
+      this.torso.add(mesh(rbox(0.3 * k, 0.34 * k, 0.12 * k, 0.05), darkM, 0, 0.36 * k, -0.2 * k));
+      for (const sx of [-0.11, 0.11]) this.torso.add(mesh(rbox(0.045 * k, 0.44 * k, 0.03, 0.012), darkM, sx * k, 0.38 * k, 0.155 * k));
+    }
     const mkArm = (side: number): [THREE.Group, THREE.Group] => {
-      const up = limb(sleeveM, 0.32 * k, 0.066 * k);
+      const up = limb(upM, 0.32 * k, 0.066 * k);
       up.position.set(side * 0.28 * k, 0.55 * k, 0);
-      const fo = limb(sleeveM, 0.3 * k, 0.059 * k);
+      const fo = limb(foreM, 0.3 * k, 0.059 * k);
       fo.position.y = -0.32 * k;
       fo.add(mesh(cylinder(0.064 * k, 0.064 * k, 0.05), accentM, 0, -0.27 * k, 0));
       const glove = mesh(sphere(0.07 * k), darkM, 0, -0.34 * k, 0);
@@ -448,7 +495,31 @@ export class RiderModel {
     this.head.add(mesh(cylinder(0.162, 0.162, 0.05, true), darkM, 0, 0.04, 0));
     const lens = mesh(rbox(0.25, 0.085, 0.07, 0.03), smat(of.accent, { rough: 0.12, metal: 0.65, glow: 0.18 }), 0, 0.04, 0.135);
     this.head.add(lens);
-    this.addHat(of.hat, of.hatColor, rider.hair);
+    // the Store's headwear, accessory and costume parts
+    const rig: Rig = { k, ski: this.ski, torso: this.torso, hips: this.hips, head: this.head, armL: this.armL, armR: this.armR, boardG: this.boardG, skin: rider.skin, hair: rider.hair };
+    const hb = looks?.head ? HEAD_BUILD[looks.head] : undefined;
+    if (hb) hb(this.head, rig);
+    else this.addHat(of.hat, of.hatColor, rider.hair);
+    cd?.extra?.(rig);
+    if (looks?.acc) ACC_BUILD[looks.acc]?.(rig);
+    this.root.traverse((o) => {
+      if (/^(spinner|flap|bob|flame|wing-1|wing1)$/.test(o.name)) {
+        o.userData.base = { x: o.position.x, y: o.position.y, z: o.position.z, rx: o.rotation.x, rz: o.rotation.z };
+        this.movers.push(o);
+      }
+    });
+  }
+
+  /** the moving bits of cosmetics */
+  private animateMovers(t: number, speed: number): void {
+    for (const o of this.movers) {
+      const b = o.userData.base as { x: number; y: number; z: number; rx: number; rz: number };
+      if (o.name === 'spinner') o.rotation.y = t * (8 + speed * 0.6);
+      else if (o.name === 'flap') o.rotation.x = b.rx + Math.sin(t * 9) * 0.12 + Math.min(0.9, speed * 0.02);
+      else if (o.name === 'bob') o.position.y = b.y + Math.sin(t * 2.2) * 0.06;
+      else if (o.name === 'flame') o.scale.set(1, 0.8 + Math.random() * 0.6, 1);
+      else o.rotation.z = b.rz + Math.sin(t * 6) * 0.2 * (o.name === 'wing1' ? 1 : -1);
+    }
   }
 
   private addHat(h: string, c: number, hair: number): void {
@@ -691,6 +762,7 @@ export class RiderModel {
     const hipTarget = air ? 0.95 * this.k - 0.1 : drop + (ski ? 0.12 : 0.135) + C.hipY;
     this.hips.position.y += (hipTarget - this.hips.position.y) * Math.min(1, dt * (air ? 6 : 18));
 
+    if (this.movers.length) this.animateMovers(t, speed);
     let gearOff = false;
     if (p.uber) gearOff = this.uberPose(p.uber, Math.min(1, p.uberT / p.uber.time), t);
     if (p.crashing) {

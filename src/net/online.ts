@@ -3,6 +3,7 @@
 // whether items hit them. Guests -> host: `guest:msg`; host -> everyone: `host:msg`.
 import type { Socket } from 'socket.io-client';
 import type { EventKind } from '../data/courses';
+import type { Looks } from '../data/cosmetics';
 import type { Entrant, RState, Sim, SimEvent } from '../game/sim';
 import { getToken, serverBase } from './api';
 
@@ -47,7 +48,8 @@ type Msg =
   | { k: 'hit'; projId: number; r: number; by: string; blocked: boolean }
   | { k: 'smack'; r: number; by: string; from: number; to?: { s: number; x: number; y: number } }
   | { k: 'end'; results: Result[] }
-  | { k: 'lobby' };
+  | { k: 'lobby' }
+  | { k: 'looks'; looks?: Looks };
 
 export class Online {
   socket: Socket | null = null;
@@ -60,6 +62,9 @@ export class Online {
   status = '';
   /** latest state of each guest's rider, as the host last heard it */
   private guestState = new Map<number, number[]>();
+  /** what each player wears (guests send theirs to the host, who puts them in the start message) */
+  myLooks: Looks | undefined;
+  private looksBy = new Map<string, Looks>();
   private sendT = 0;
   private endSent = false;
   private firstFinish = 0;
@@ -114,9 +119,11 @@ export class Online {
     const r = await this.ack<{ room: RoomView }>('room:join', { code, chars: this.chars(riderId, outfit, gear, name) });
     this.view(r.room);
     this.host = false;
+    this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks });
   }
   setRider(riderId: string, outfit: number, gear: string, name: string): void {
     this.socket?.emit('room:chars', { chars: this.chars(riderId, outfit, gear, name) });
+    if (!this.host) this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks });
   }
   leave(): void {
     this.socket?.emit('room:leave');
@@ -140,7 +147,7 @@ export class Online {
   /** host: build the start message (people first, then bots) and send it */
   start(myUserId: string, botPick: () => Entrant[]): StartMsg {
     this.me = myUserId;
-    const entrants: Entrant[] = this.seats.map((s) => ({ riderId: s.riderId, name: s.name, outfit: s.outfit, gear: s.gear, local: false, human: true, bot: false, owner: s.userId }));
+    const entrants: Entrant[] = this.seats.map((s) => ({ riderId: s.riderId, name: s.name, outfit: 0, gear: s.gear, local: false, human: true, bot: false, owner: s.userId, looks: s.userId === myUserId ? this.myLooks : this.looksBy.get(s.userId) }));
     entrants.push(...botPick());
     const m: StartMsg = { k: 'start', seed: Math.floor(Math.random() * 1e9), cfg: { ...this.cfg }, entrants };
     this.endSent = false;
@@ -243,6 +250,10 @@ export class Online {
 
   private fromGuest(_from: string, m: Msg): void {
     if (!this.host) return;
+    if (m.k === 'looks') {
+      if (m.looks) this.looksBy.set(_from, m.looks);
+      return;
+    }
     if (m.k === 'st' && this.sim) {
       this.guestState.set(m.d[0], m.d);
       const r = this.sim.riders[m.d[0]];

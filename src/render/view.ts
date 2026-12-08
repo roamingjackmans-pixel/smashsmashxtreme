@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { riderById } from '../data/riders';
 import type { RState, Sim } from '../game/sim';
 import { buildWorld, type WorldBits } from './world';
-import { mat, RiderModel } from './riderModel';
+import { mat, RiderModel, setEnvMap } from './riderModel';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { avalancheLook, beastLook, boostColor, cometLook, mineLook, paradeLook, shieldColor, snowballLook, type Beast } from './cosmetics';
 
 const tmp = { x: 0, y: 0, z: 0 };
 const V = new THREE.Vector3();
@@ -101,7 +103,7 @@ export class View {
   sim: Sim | null = null;
   riders: RiderView[] = [];
   projMeshes = new Map<number, THREE.Object3D>();
-  bigYetis = new Map<number, ReturnType<typeof bigYeti>>();
+  bigYetis = new Map<number, Beast>();
   spray = new Particles(700, 0.32, false);
   sparks = new Particles(400, 0.45, true);
   fall: THREE.Points | null = null;
@@ -129,6 +131,10 @@ export class View {
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // a soft studio to reflect, for metal only
+    const pm = new THREE.PMREMGenerator(this.renderer);
+    setEnvMap(pm.fromScene(new RoomEnvironment(), 0.04).texture);
+    pm.dispose();
     this.sun = new THREE.DirectionalLight(0xffffff, 2.6);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.1);
     // real shadows, in a box that follows the camera's rider
@@ -218,7 +224,7 @@ export class View {
     this.hemi.color.set(th.ambient);
     this.hemi.groundColor.set(th.snowShade);
     for (const r of sim.riders) {
-      const model = new RiderModel(r.rider, r.outfit, r.gear);
+      const model = new RiderModel(r.rider, r.outfit, r.gear, r.looks);
       this.scene.add(model.root);
       const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.9, 12), new THREE.MeshBasicMaterial({ color: 0x000022, transparent: true, opacity: 0.25, depthWrite: false }));
       shadow.rotation.x = -Math.PI / 2;
@@ -310,7 +316,7 @@ export class View {
         rv.shadow.visible = false;
         let y = this.bigYetis.get(i);
         if (!y) {
-          y = bigYeti();
+          y = beastLook(r.looks?.powers?.rampage);
           this.scene.add(y.g);
           this.bigYetis.set(i, y);
         }
@@ -375,6 +381,7 @@ export class View {
       rv.shadow.scale.setScalar(Math.max(0.3, 1 - hgt * 0.06));
       (rv.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.05, 0.3 - hgt * 0.02);
       rv.bubble.visible = r.shield > 0;
+      if (rv.bubble.visible) (rv.bubble.material as THREE.MeshBasicMaterial).color.setHex(shieldColor(r.looks?.powers?.shield));
       if (rv.bubble.visible) rv.bubble.position.set(m.root.position.x, m.root.position.y + 0.9, m.root.position.z);
       if (rv.tag) {
         rv.tag.position.set(m.root.position.x, m.root.position.y + 2.4, m.root.position.z);
@@ -401,8 +408,8 @@ export class View {
         T.world(r.s, r.x, r.y, tmp);
         this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.35, COL.rail);
       }
-      if (r.boosting || r.rocket > 0 || r.xtreme) {
-        const c = r.rocket > 0 ? COL.rocket : r.xtreme ? COL.x.setHSL((this.t * 0.6 + i * 0.1) % 1, 1, 0.6) : boostC;
+      if ((r.boosting || r.rocket > 0 || r.xtreme) && (r.grounded || r.grind >= 0)) {
+        const c = boostColor(r.looks?.powers?.boost, this.t + i, COL.x) ?? (r.rocket > 0 ? COL.rocket : r.xtreme ? COL.x.setHSL((this.t * 0.6 + i * 0.1) % 1, 1, 0.6) : boostC);
         for (let j = 0; j < (r.boosting || r.rocket > 0 ? 2 : 1); j++) {
           T.world(r.s - 0.8, r.x + (Math.random() - 0.5) * 0.5, r.y + 0.4 + Math.random() * 0.8, tmp);
           this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.45, c);
@@ -472,16 +479,23 @@ export class View {
       live.add(p.id);
       let m = this.projMeshes.get(p.id);
       if (!m) {
-        if (p.kind === 'snowball') m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 1), mat(0xffffff, 0.3));
-        else if (p.kind === 'mine') m = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.6, 0.15, 8), new THREE.MeshLambertMaterial({ color: 0x9fe8ff, emissive: 0x3fb8ff, emissiveIntensity: 0.6, transparent: true, opacity: 0.85 }));
-        else if (p.kind === 'avalanche') m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), mat(0xf2f7ff));
-        else if (p.kind === 'comet') m = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4, 2), new THREE.MeshBasicMaterial({ color: 0xbff4ff }));
-        else if (p.kind === 'penguin') m = penguinModel();
+        // the shooter's power looks decide what it looks like
+        const pw = sim.riders[p.owner]?.looks?.powers ?? {};
+        if (p.kind === 'snowball') m = snowballLook(pw.snowball);
+        else if (p.kind === 'mine') m = mineLook(pw.mine);
+        else if (p.kind === 'avalanche') m = avalancheLook(pw.avalanche);
+        else if (p.kind === 'comet') m = cometLook(pw.comet);
+        else if (p.kind === 'penguin') m = paradeLook(pw.penguins) ?? penguinModel();
         else if (p.kind === 'decoy') {
           const g = new THREE.OctahedronGeometry(0.95, 0);
           g.scale(1, 1.25, 1);
           m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xff3fa0, flatShading: true, transparent: true, opacity: 0.92 }));
-        } else m = yetiModel();
+        } else {
+          // the yeti that jumps the leader: the same rounded yeti as the rampage, life-size
+          const b = beastLook();
+          b.g.scale.setScalar(0.55);
+          m = b.g;
+        }
         this.scene.add(m);
         this.projMeshes.set(p.id, m);
       }
@@ -560,7 +574,18 @@ export class View {
 
   // ------------------------------------------------------------------ the Locker / rider select turntable
 
-  showRider(riderId: string, outfit: number, gear: string, accent = 0xff3b6b): void {
+  /** a power look (a T-Rex, a fireball...) on the turntable instead of a rider */
+  showObject(obj: THREE.Object3D | null, scale = 1): void {
+    if (this.showExtra) this.showExtra.removeFromParent();
+    this.showExtra = obj;
+    if (!obj || !this.showroom) return;
+    obj.scale.multiplyScalar(scale);
+    this.showroom.add(obj);
+    if (this.showModel) this.showModel.root.visible = false;
+  }
+  showExtra: THREE.Object3D | null = null;
+
+  showRider(riderId: string, outfit: number, gear: string, looks?: import('../data/cosmetics').Looks, accent = 0xff3b6b): void {
     if (!this.showroom) {
       this.clear();
       this.attract = false;
@@ -588,8 +613,10 @@ export class View {
       this.showroom = g;
     }
     if (this.showModel) this.showModel.dispose();
+    if (this.showExtra) this.showExtra.removeFromParent();
+    this.showExtra = null;
     const r = riderById(riderId);
-    this.showModel = new RiderModel(r, outfit, gear);
+    this.showModel = new RiderModel(r, outfit, gear, looks);
     this.showroom.add(this.showModel.root);
   }
 
@@ -601,13 +628,15 @@ export class View {
     cam.lookAt(wide ? -1.5 : 0, wide ? 0.35 : 0.1, 0);
     cam.fov = 50;
     cam.updateProjectionMatrix();
+    if (this.showExtra) this.showExtra.rotation.y = this.t * 0.6;
     if (m) {
       m.root.rotation.y = this.showPose?.angle ?? this.t * 0.6;
       const tr = Math.sin(this.t * 0.8);
       const P = this.showPose;
       m.pose({ grounded: !P, crouch: 0, lean: P ? 0 : Math.sin(this.t * 1.3) * 0.4, speed: 12, tuck: false, spin: 0, flip: 0, grab: P?.grab ?? 0, tweak: P?.tweak ?? false, uber: P?.uber ?? null, uberT: P?.uberT ?? 0, tumble: 0, crashing: false, grinding: false, boosting: false, t: this.t }, dt);
       void tr;
-      m.root.position.y = 0.02;
+      // boots on the stand, so the board or skis sit on top of it rather than inside it
+      m.root.position.y = 0.14;
     }
     this.renderer.render(this.scene, cam);
   }

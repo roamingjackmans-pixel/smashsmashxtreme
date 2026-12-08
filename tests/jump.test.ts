@@ -87,3 +87,31 @@ describe('crouching for a jump', () => {
     expect(crouch).toBeLessThan(tuck);
   });
 });
+
+describe('stick flicks in the air', () => {
+  const airborne = () => {
+    const sim = rider();
+    step(sim, {}, 20);
+    const r = sim.riders[0];
+    r.grounded = false;
+    r.y += 30;
+    r.vy = 0;
+    return { sim, r };
+  };
+  it('snaps a flip that is nearly round onto a clean finish', () => {
+    const { sim, r } = airborne();
+    r.flip = Math.PI * 2 - 1.0;
+    r.flipV = 1;
+    step(sim, { flickY: 1 }, 1);
+    step(sim, {}, 20);
+    expect(r.flip).toBeCloseTo(Math.PI * 2, 1);
+    expect(r.flipV).toBe(0);
+  });
+  it('adds a quick quarter turn when no clean finish is close', () => {
+    const { sim, r } = airborne();
+    r.spin = 0.2;
+    step(sim, { flickX: 1 }, 1);
+    step(sim, {}, 20);
+    expect(r.spin).toBeGreaterThan(0.2 + Math.PI / 2 - 0.05);
+  });
+});

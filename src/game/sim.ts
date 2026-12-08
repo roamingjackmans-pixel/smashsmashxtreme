@@ -5,6 +5,7 @@ import type { Course, EventKind } from '../data/courses';
 import { withGear } from '../data/gear';
 import { riderById, UBER_BITS, type Rider, type Stats } from '../data/riders';
 import { GRAB_NAMES, GRAB_POINTS, resolveGrab, spinPoints, XTREME } from '../data/tricks';
+import type { Looks } from '../data/cosmetics';
 import { Track, rng, WALL } from './track';
 
 export interface Input {
@@ -15,8 +16,11 @@ export interface Input {
   boost: boolean;
   item: boolean;
   shove: boolean;
+  /** a quick flick of the stick this step: -1, 0 or 1 (x: spin, y: flip, forward +) */
+  flickX?: number;
+  flickY?: number;
 }
-export const noInput = (): Input => ({ steer: 0, up: 0, jump: false, grabs: 0, boost: false, item: false, shove: false });
+export const noInput = (): Input => ({ steer: 0, up: 0, jump: false, grabs: 0, boost: false, item: false, shove: false, flickX: 0, flickY: 0 });
 
 export type ItemKind = 'snowball' | 'mine' | 'avalanche' | 'yeti' | 'rocket' | 'shield' | 'blizzard' | 'rampage' | 'comet' | 'penguins' | 'moon' | 'portal' | 'decoy' | 'magnet';
 export const ITEM_INFO: Record<ItemKind, { name: string; icon: string; tip: string }> = {
@@ -83,6 +87,11 @@ export interface RState {
   chDir: number;
   /** a flip-chambered jump: the stick only twists the body a little (presentation) */
   twist: number;
+  /** a stick flick still turning: radians of spin / flip left to add */
+  flickSpin: number;
+  flickFlip: number;
+  /** what this rider wears and their power looks */
+  looks?: Looks;
   uber: number;
   uberT: number;
   uberUsed: boolean;
@@ -179,6 +188,7 @@ export interface Entrant {
   skill?: number;
   /** the rider's spent upgrade points (only for the riders this game simulates) */
   up?: Partial<Stats>;
+  looks?: Looks;
 }
 
 const G_AIR = 15;
@@ -280,6 +290,9 @@ export class Sim {
         chamber: 0,
         chDir: 0,
         twist: 0,
+        flickSpin: 0,
+        flickFlip: 0,
+        looks: e.looks,
         uber: -1,
         uberT: 0,
         uberUsed: false,
@@ -627,6 +640,7 @@ export class Sim {
     r.chDir = 0;
     r.twist = 0;
     r.uberWait = -1;
+    r.flickSpin = r.flickFlip = 0;
   }
 
   private rideAir(r: RState, inp: Input, dt: number, w: number): void {
@@ -679,7 +693,7 @@ export class Sim {
       // after a flip wind-up the stick only twists the body a little
       r.twist += ((r.chamber === 2 ? inp.steer * 0.55 : 0) - r.twist) * Math.min(1, dt * 6);
       // spins: hold left/right; let go and it finishes to the next half turn
-      if (spinRate > 0 && Math.abs(inp.steer) > 0.3) {
+      if (spinRate > 0 && Math.abs(inp.steer) > 0.3 && !r.flickSpin && !inp.flickX) {
         r.spinV = Math.sign(inp.steer) * spinRate;
         r.spinHeld = true;
       } else if (r.spinHeld) {
@@ -697,7 +711,7 @@ export class Sim {
       }
       if (r.spinV !== 0 && !r.spinHeld) r.spinV = Math.sign(r.spinV) * Math.max(spinRate, rates.spin * 0.5);
       // flips: hold up (front) or down (back); let go and it finishes the turn
-      if (Math.abs(inp.up) > 0.5) {
+      if (Math.abs(inp.up) > 0.5 && !r.flickFlip && !inp.flickY) {
         r.flipV = Math.sign(inp.up) * flipRate;
         r.flipHeld = true;
       } else if (r.flipHeld) r.flipHeld = false;
@@ -710,6 +724,20 @@ export class Sim {
             r.flipV = 0;
           } else r.flip = next;
         } else r.flip = next;
+      }
+      // a flick of the stick: a quick quarter turn, or straight onto the next clean landing when that is closer
+      if (inp.flickX) this.flick(r, 'spin', inp.flickX);
+      if (inp.flickY) this.flick(r, 'flip', inp.flickY);
+      const fr = 11 * dt;
+      if (r.flickSpin) {
+        const d = Math.sign(r.flickSpin) * Math.min(Math.abs(r.flickSpin), fr);
+        r.spin += d;
+        r.flickSpin -= d;
+      }
+      if (r.flickFlip) {
+        const d = Math.sign(r.flickFlip) * Math.min(Math.abs(r.flickFlip), fr);
+        r.flip += d;
+        r.flickFlip -= d;
       }
       // grabs, and X / boost while holding one tweaks it (not while an Uber is being called)
       r.grab = r.uberWait >= 0 ? 0 : g;
@@ -731,6 +759,28 @@ export class Sim {
 
   /** onto a rail: ride onto its low start, jump next to it, or come down on it. A rail never knocks you over: if you
    * would not land cleanly (mid-spin, mid-Uber) you just pass by it. */
+  /** a stick flick: finish the rotation if a clean landing is within a quarter turn that way, else add a quarter turn */
+  private flick(r: RState, axis: 'spin' | 'flip', dir: number): void {
+    const unit = axis === 'spin' ? Math.PI : Math.PI * 2;
+    const cur = axis === 'spin' ? r.spin + r.flickSpin : r.flip + r.flickFlip;
+    const next = dir > 0 ? Math.ceil(cur / unit + 1e-6) * unit : Math.floor(cur / unit - 1e-6) * unit;
+    const gap = next - cur;
+    const add = Math.abs(gap) <= Math.PI / 2 + 0.35 ? gap : (dir * Math.PI) / 2;
+    if (axis === 'spin') {
+      r.flickSpin += add;
+      if (Math.abs(gap) <= Math.PI / 2 + 0.35) {
+        r.spinV = 0;
+        r.spinHeld = false;
+      }
+    } else {
+      r.flickFlip += add;
+      if (Math.abs(gap) <= Math.PI / 2 + 0.35) {
+        r.flipV = 0;
+        r.flipHeld = false;
+      }
+    }
+  }
+
   private tryRail(r: RState, fromGround: boolean, jumping = false): void {
     const T = this.track;
     for (let i = 0; i < T.rails.length; i++) {
@@ -794,6 +844,7 @@ export class Sim {
   private land(r: RState, gy: number, onRail = false): void {
     const st = r.stats;
     const tol = 0.5 + STAT(st, 'stability') * 0.045;
+    r.flickSpin = r.flickFlip = 0;
     const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
     const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
     const uberUnfinished = r.uber >= 0 && r.uberT < r.rider.ubers[r.uber].time;

@@ -4,6 +4,7 @@ import { COURSES } from './data/courses';
 import { defaultGear, GEAR } from './data/gear';
 import { RIDERS, riderById, STAT_KEYS, type Outfit, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
+import { cosmeticById, type Looks, type PowerSlot } from './data/cosmetics';
 
 export interface Profile {
   v: 1;
@@ -14,6 +15,11 @@ export interface Profile {
   gear: Record<string, { gear: string; outfit: number }>;
   /** stat points each rider has spent (earned from their medals) */
   upgrades: Record<string, Partial<Stats>>;
+  /** Store: coins, what has been bought, what each rider wears, and the power looks */
+  coins: number;
+  owned: string[];
+  looks: Record<string, Omit<Looks, 'powers'>>;
+  powers: Partial<Record<PowerSlot, string>>;
   rider: string;
   settings: { music: number; sfx: number; voice: boolean };
   updated: number;
@@ -23,7 +29,7 @@ export interface Profile {
 const KEY = 'smashsmashxtreme.save';
 
 export function freshProfile(): Profile {
-  return { v: 1, medals: {}, best: {}, book: {}, gear: {}, upgrades: {}, rider: 'roxy', settings: { music: 0.55, sfx: 0.8, voice: true }, updated: 0, races: 0 };
+  return { v: 1, medals: {}, best: {}, book: {}, gear: {}, upgrades: {}, coins: 0, owned: [], looks: {}, powers: {}, rider: 'roxy', settings: { music: 0.55, sfx: 0.8, voice: true }, updated: 0, races: 0 };
 }
 
 export let profile: Profile = load();
@@ -68,6 +74,10 @@ export function mergeProfiles(a: Profile, b: Profile): Profile {
   for (const src of [a, b]) for (const [r, list] of Object.entries(src.book)) out.book[r] = [...new Set([...(out.book[r] ?? []), ...list])];
   out.races = Math.max(a.races, b.races);
   out.upgrades = { ...(b.upgrades ?? {}), ...(a.upgrades ?? {}) };
+  out.coins = Math.max(a.coins ?? 0, b.coins ?? 0);
+  out.owned = [...new Set([...(a.owned ?? []), ...(b.owned ?? [])])];
+  out.looks = { ...(b.looks ?? {}), ...(a.looks ?? {}) };
+  out.powers = { ...(b.powers ?? {}), ...(a.powers ?? {}) };
   return out;
 }
 
@@ -139,6 +149,22 @@ export function upgradeStats(riderId: string): Partial<Stats> {
   const out: Partial<Stats> = {};
   for (const [k, v] of Object.entries(upgrades(riderId))) if (v) out[k as keyof Stats] = v * POINT_VALUE;
   return out;
+}
+/** what a rider wears (only things that are owned and fit the rider), plus the player's power looks */
+export function looksFor(riderId: string): Looks {
+  const r = riderById(riderId);
+  const l = profile.looks[riderId] ?? {};
+  const own = (id?: string) => (id && profile.owned.includes(id) ? id : undefined);
+  const ride = own(l.ride);
+  const powers: Looks['powers'] = {};
+  for (const [slot, id] of Object.entries(profile.powers ?? {})) if (own(id)) powers[slot as PowerSlot] = id;
+  return {
+    ride: ride && cosmeticById(ride)?.discipline === r.discipline ? ride : undefined,
+    head: own(l.head),
+    clothes: own(l.clothes),
+    acc: own(l.acc),
+    powers,
+  };
 }
 export function allRiders() {
   return RIDERS;

@@ -41,6 +41,21 @@ export const PAD = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8
 let gp: Gamepad | null = null;
 let padNow: boolean[] = [];
 let padPrev: boolean[] = [];
+/** stick flicks: from the middle to the edge in under 0.16 s, once per tilt */
+const flick = { x: { t0: -1, fired: false, ev: 0 }, y: { t0: -1, fired: false, ev: 0 } };
+function flickAxis(f: { t0: number; fired: boolean; ev: number }, a: number, now: number): void {
+  f.ev = 0;
+  if (Math.abs(a) < 0.3) {
+    f.t0 = -1;
+    f.fired = false;
+    return;
+  }
+  if (f.t0 < 0) f.t0 = now;
+  if (!f.fired && Math.abs(a) > 0.85) {
+    f.fired = true;
+    if (now - f.t0 < 0.16) f.ev = Math.sign(a);
+  }
+}
 /** menu directions from the stick, as if they were buttons: held and repeating */
 let stickDir = '';
 let stickHeld = 0;
@@ -60,6 +75,9 @@ export function pollPad(dt: number): void {
   stickFire = '';
   const ax = gp?.axes[0] ?? 0;
   const ay = gp?.axes[1] ?? 0;
+  const now = performance.now() / 1000;
+  flickAxis(flick.x, ax, now);
+  flickAxis(flick.y, ay, now);
   const dir = Math.abs(ax) > 0.6 && Math.abs(ax) > Math.abs(ay) ? (ax > 0 ? 'right' : 'left') : Math.abs(ay) > 0.6 ? (ay > 0 ? 'down' : 'up') : '';
   if (dir) setDevice(true);
   if (dir !== stickDir) {
@@ -137,6 +155,8 @@ export function readInput(): Input {
     inp.boost ||= b(PAD.X);
     inp.item ||= b(PAD.B);
     inp.shove ||= b(PAD.Y);
+    inp.flickX = flick.x.ev;
+    inp.flickY = -flick.y.ev;
   }
   if (touch.steer) inp.steer = touch.steer;
   if (touch.up) inp.up = touch.up;
