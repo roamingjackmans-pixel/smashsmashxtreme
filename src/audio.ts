@@ -151,6 +151,19 @@ export const sfx = {
   bump: () => noise(0.12, 400, 0.25),
   click: () => tone(1200, 0.04, 'square', 0.05),
   finish: () => [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.5, 'triangle', 0.12, 1, i * 0.1)),
+  /** the rampaging yeti's bellow */
+  roar: () => {
+    tone(95 + Math.random() * 30, 0.9, 'sawtooth', 0.3, 0.55);
+    tone(140 + Math.random() * 40, 0.7, 'square', 0.12, 0.6);
+    noise(0.9, 500, 0.45);
+  },
+  /** the comet landing */
+  boom: () => {
+    noise(1.4, 260, 0.9);
+    tone(70, 1.1, 'sine', 0.6, 0.35);
+    noise(0.6, 3000, 0.25, 'highpass');
+  },
+  portal: () => [1200, 900, 600, 400].forEach((f, i) => tone(f, 0.25, 'sine', 0.14, 0.6, i * 0.05)),
   yeti: () => {
     tone(110, 0.9, 'sawtooth', 0.25, 0.6);
     noise(0.9, 300, 0.4);

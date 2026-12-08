@@ -109,7 +109,7 @@ export class Hud {
       this.item.classList.toggle('rolling', r.roll > 0);
       this.item.innerHTML = it === '' ? '' : it === 'roll' ? '❔' : `${ITEM_INFO[r.item!].icon}<small>${ITEM_INFO[r.item!].name} · E</small>`;
     }
-    if (r.roll > 0) this.item.textContent = ['❄️', '🧊', '⛄', '🦍', '🚀', '🫧', '🌨️'][Math.floor(sim.t * 14) % 7];
+    if (r.roll > 0) this.item.textContent = ['❄️', '🧊', '⛄', '🦍', '🚀', '🫧', '🌨️', '🦶', '☄️', '🐧', '🌙', '🌀', '🎁', '🧲'][Math.floor(sim.t * 14) % 14];
     else if (r.item === 'snowball' && this.last.item === 'snowball') {
       const sm = this.item.querySelector('small');
       if (sm) sm.textContent = `Snowball x${r.ammo} · E`;

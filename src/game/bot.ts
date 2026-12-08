@@ -132,8 +132,10 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
     let use = b.itemWait > 3 + (1 - sk) * 4;
     if (it === 'snowball' || it === 'avalanche') use ||= sim.riders.some((o) => o !== r && o.s > r.s && o.s - r.s < 40 && Math.abs(o.x - r.x) < 6);
     if (it === 'mine') use ||= sim.riders.some((o) => o !== r && o.s < r.s && r.s - o.s < 15);
-    if (it === 'rocket' || it === 'yeti' || it === 'blizzard') use ||= b.itemWait > 1;
+    if (it === 'rocket' || it === 'yeti' || it === 'blizzard' || it === 'comet' || it === 'rampage' || it === 'portal' || it === 'magnet' || it === 'penguins') use ||= b.itemWait > 1;
     if (it === 'shield') use ||= true;
+    if (it === 'moon') use ||= b.itemWait > 0.5 && r.grounded;
+    if (it === 'decoy') use ||= sim.riders.some((o) => o !== r && o.s < r.s && r.s - o.s < 25);
     if (use) {
       inp.item = true;
       b.itemWait = 0;

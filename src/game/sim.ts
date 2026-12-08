@@ -18,7 +18,7 @@ export interface Input {
 }
 export const noInput = (): Input => ({ steer: 0, up: 0, jump: false, grabs: 0, boost: false, item: false, shove: false });
 
-export type ItemKind = 'snowball' | 'mine' | 'avalanche' | 'yeti' | 'rocket' | 'shield' | 'blizzard';
+export type ItemKind = 'snowball' | 'mine' | 'avalanche' | 'yeti' | 'rocket' | 'shield' | 'blizzard' | 'rampage' | 'comet' | 'penguins' | 'moon' | 'portal' | 'decoy' | 'magnet';
 export const ITEM_INFO: Record<ItemKind, { name: string; icon: string; tip: string }> = {
   snowball: { name: 'Snowball x3', icon: '❄️', tip: 'Fires forward and homes in a little' },
   mine: { name: 'Ice Patch', icon: '🧊', tip: 'Drops behind you' },
@@ -27,6 +27,13 @@ export const ITEM_INFO: Record<ItemKind, { name: string; icon: string; tip: stri
   rocket: { name: 'Rocket', icon: '🚀', tip: 'A huge burst of speed' },
   shield: { name: 'Bubble', icon: '🫧', tip: 'Blocks the next hit' },
   blizzard: { name: 'Blizzard', icon: '🌨️', tip: 'Whites out and slows everyone ahead' },
+  rampage: { name: 'Yeti Rampage', icon: '🦶', tip: 'Last place only: become a giant yeti and flatten everyone at 150 km/h' },
+  comet: { name: 'Frost Comet', icon: '☄️', tip: 'Arcs over everyone and lands on whoever is in 1st' },
+  penguins: { name: 'Penguin Parade', icon: '🐧', tip: 'A line of penguins waddles across the trail ahead' },
+  moon: { name: 'Moon Boots', icon: '🌙', tip: 'Low gravity: huge air for a while' },
+  portal: { name: 'Snow Portal', icon: '🌀', tip: 'Last place only: swap places with whoever is in 1st' },
+  decoy: { name: 'Decoy Gem', icon: '🎁', tip: 'Leaders only: a fake mystery gem dropped behind you' },
+  magnet: { name: 'Snow Magnet', icon: '🧲', tip: 'Drags you up to the rider ahead' },
 };
 
 export interface RState {
@@ -98,6 +105,10 @@ export interface RState {
   shoveCd: number;
   stumble: number;
   padCd: number;
+  /** item effects running: a giant yeti, low gravity, pulled toward the rider ahead (seconds left) */
+  rampage: number;
+  moon: number;
+  magnet: number;
   score: number;
   chain: number;
   lastLand: number;
@@ -120,7 +131,13 @@ export interface RState {
 
 export interface Proj {
   id: number;
-  kind: 'snowball' | 'mine' | 'avalanche' | 'yeti';
+  kind: 'snowball' | 'mine' | 'avalanche' | 'yeti' | 'comet' | 'penguin' | 'decoy';
+  /** a comet's launch point and flight time */
+  s0?: number;
+  x0?: number;
+  y0?: number;
+  dur?: number;
+  done?: boolean;
   owner: number;
   s: number;
   x: number;
@@ -147,7 +164,8 @@ export type SimEvent =
   | { t: 'pad'; r: number }
   | { t: 'finish'; r: number; place: number }
   | { t: 'bump'; r: number }
-  | { t: 'uberStart'; r: number; name: string };
+  | { t: 'uberStart'; r: number; name: string }
+  | { t: 'boom'; r: number; s: number; x: number; y: number };
 
 export interface Entrant {
   riderId: string;
@@ -205,7 +223,7 @@ export class Sim {
   onFire?: (e: SimEvent & { t: 'fire' }) => void;
   onHit?: (e: SimEvent & { t: 'hit' }, projId: number) => void;
   /** a hit on a rider someone else simulates (online): their game applies it */
-  onRemoteHit?: (o: RState, by: ItemKind | 'shove' | 'hazard', from: RState | null) => void;
+  onRemoteHit?: (o: RState, by: ItemKind | 'shove' | 'hazard', from: RState | null, to?: { s: number; x: number; y: number }) => void;
 
   constructor(course: Course, event: EventKind, items: boolean, entrants: Entrant[], seed = 1) {
     this.course = course;
@@ -284,6 +302,9 @@ export class Sim {
         shoveCd: 0,
         stumble: 0,
         padCd: 0,
+        rampage: 0,
+        moon: 0,
+        magnet: 0,
         score: 0,
         chain: 0,
         lastLand: -99,
@@ -366,7 +387,11 @@ export class Sim {
       }
     }
     const w = T.wAt(r.s);
-    for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd'] as const) r[k] = Math.max(0, r[k] - dt);
+    for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd', 'rampage', 'moon', 'magnet'] as const) r[k] = Math.max(0, r[k] - dt);
+    if (r.rampage > 0) {
+      this.rampageStep(r, dt);
+      return;
+    }
     if (r.roll > 0) {
       r.roll -= dt;
       if (r.roll <= 0) this.emit({ t: 'item', r: r.idx, item: r.item! });
@@ -494,6 +519,14 @@ export class Sim {
     // crouched low (a tuck, or winding up for a jump) cuts the wind: a little faster than standing up
     let acc = pull + 2 - drag * r.v * r.v * (tuck ? 0.85 : charging ? 0.9 : 1) - (brake ? 14 : 0) + boostAcc;
     if (r.spinout > 0) acc -= 16;
+    if (r.magnet > 0) {
+      let ahead: RState | null = null;
+      for (const o of this.riders) if (o !== r && !o.finished && o.s > r.s && o.s - r.s < 160 && (!ahead || o.s < ahead.s)) ahead = o;
+      if (ahead) {
+        acc += 9;
+        r.x += Math.max(-4 * dt, Math.min(4 * dt, ahead.x - r.x));
+      }
+    }
     if (r.blizz > 0) acc -= 5;
     if (r.stumble > 0) acc -= 8;
     // carving scrubs speed: less for a good edger
@@ -518,7 +551,7 @@ export class Sim {
 
     // a pre-wound jump: crouch while holding, pop on release
     let pop = 0;
-    const airK = airScale(st);
+    const airK = airScale(st) * (r.moon > 0 ? 1.3 : 1);
     let charged = 0;
     // the crouch winds up over half a second: a tap barely leaves the snow, a full crouch is a full jump
     if (inp.jump) r.charge = Math.min(1, r.charge + dt * 2);
@@ -600,7 +633,7 @@ export class Sim {
     const T = this.track;
     const st = r.stats;
     r.airT += dt;
-    const floaty = 1.12 - STAT(st, 'air') * 0.02;
+    const floaty = (1.12 - STAT(st, 'air') * 0.02) * (r.moon > 0 ? 0.45 : 1);
     r.vy -= G_AIR * floaty * dt;
     r.s += r.v * Math.cos(r.head) * dt;
     r.x += (r.v * Math.sin(r.head) + inp.steer * (r.uber >= 0 ? 0 : 1.5)) * dt;
@@ -887,19 +920,33 @@ export class Sim {
 
   // ------------------------------------------------------------------ items
 
+  /**
+   * What a mystery gem gives: the further back you are, the stronger. p runs from 0 (1st) to 1 (last). Leaders only
+   * ever get the weak stuff (and the Decoy Gem is theirs alone); the very back gets the Yeti Rampage and the Snow
+   * Portal, which nobody else can roll.
+   */
   private rollItem(r: RState): ItemKind {
     const n = this.riders.length;
     const p = n > 1 ? (r.place - 1) / (n - 1) : 0.5;
+    const front = p <= 0.2;
+    const back = n >= 3 && p >= 0.8;
     const table: [ItemKind, number][] = [
-      ['snowball', 1.4 - p * 0.6],
-      ['mine', 1.2 - p * 0.8],
-      ['shield', 0.8],
-      ['rocket', 0.3 + p * 1.4],
-      ['avalanche', 0.15 + p * 0.9],
-      ['yeti', p > 0.4 ? p * 0.9 : 0],
-      ['blizzard', p > 0.3 ? p * 0.6 : 0],
+      ['snowball', 1.6 - 1.5 * p],
+      ['mine', 1.3 - 1.25 * p],
+      ['decoy', front ? 1.1 : 0],
+      ['shield', 1.0 - 0.7 * p],
+      ['magnet', 0.2 + 0.7 * (1 - Math.abs(p - 0.5) * 2)],
+      ['moon', 0.4 + 0.3 * p],
+      ['rocket', 0.15 + 1.2 * p],
+      ['penguins', 0.1 + 0.8 * p],
+      ['avalanche', p > 0.25 ? 0.9 * p : 0],
+      ['yeti', p > 0.35 ? 0.8 * p : 0],
+      ['blizzard', p > 0.35 ? 0.7 * p : 0],
+      ['comet', p > 0.5 ? 1.3 * p : 0],
+      ['rampage', back ? 1.0 : 0],
+      ['portal', back ? 0.7 : 0],
     ];
-    if (this.event === 'showoff') table.push(['rocket', 0.6]);
+    if (this.event === 'showoff') table.push(['moon', 1.2], ['rocket', 0.5]);
     const tot = table.reduce((a, b) => a + Math.max(0, b[1]), 0);
     let k = this.rnd() * tot;
     for (const [it, w] of table) {
@@ -909,21 +956,67 @@ export class Sim {
     return 'snowball';
   }
 
+  /** whoever is in 1st (or 2nd, if that is you) */
+  private leaderFor(r: RState): RState | null {
+    const sorted = [...this.riders].filter((o) => !o.finished).sort((a, b) => a.place - b.place);
+    return (sorted[0] === r ? sorted[1] : sorted[0]) ?? null;
+  }
+
   useItem(r: RState): void {
     const it = r.item!;
+    const T = this.track;
     const fire: SimEvent & { t: 'fire' } = { t: 'fire', r: r.idx, item: it };
     if (it === 'rocket') r.rocket = 2.6;
     else if (it === 'shield') r.shield = 10;
-    else if (it === 'snowball') fire.proj = [this.newProj('snowball', r, r.s + 2.5, r.x, r.y + 1.2, r.v + 24, 0, 3, 0.9)];
-    else if (it === 'mine') fire.proj = [this.newProj('mine', r, r.s - 3, r.x, this.track.groundY(r.s - 3, r.x), 0, 0, 45, 1.5)];
+    else if (it === 'moon') r.moon = 9;
+    else if (it === 'magnet') r.magnet = 5;
+    else if (it === 'rampage') {
+      r.rampage = 7;
+      r.crash = 0;
+      r.grind = -1;
+    } else if (it === 'snowball') fire.proj = [this.newProj('snowball', r, r.s + 2.5, r.x, r.y + 1.2, r.v + 24, 0, 3, 0.9)];
+    else if (it === 'mine') fire.proj = [this.newProj('mine', r, r.s - 3, r.x, T.groundY(r.s - 3, r.x), 0, 0, 45, 1.5)];
+    else if (it === 'decoy') fire.proj = [this.newProj('decoy', r, r.s - 4, r.x, T.baseY(r.s - 4, r.x) + 1.5, 0, 0, 60, 1.2)];
     else if (it === 'avalanche') fire.proj = [this.newProj('avalanche', r, r.s + 5, r.x, r.y + 2.5, Math.max(r.v + 10, 34), (this.rnd() - 0.5) * 8, 9, 3.2)];
-    else if (it === 'yeti') {
-      const sorted = [...this.riders].sort((a, b) => a.place - b.place);
-      const target = sorted[0] === r ? sorted[1] : sorted[0];
+    else if (it === 'penguins') {
+      // a line of penguins across the trail ahead, each waddling its own way
+      const s0 = r.s + 70;
+      const ls = T.lanes(s0);
+      fire.proj = [];
+      for (const [lo, hi] of ls)
+        for (let k = 0; k < (ls.length === 1 ? 6 : 3); k++) {
+          const x = lo + ((hi - lo) * (k + 0.5)) / (ls.length === 1 ? 6 : 3);
+          const pr = this.newProj('penguin', r, s0 + this.rnd() * 6, x, T.groundY(s0, x), 0, (this.rnd() < 0.5 ? -1 : 1) * (1 + this.rnd()), 25, 0.8);
+          fire.proj.push(pr);
+        }
+    } else if (it === 'yeti' || it === 'comet') {
+      const target = this.leaderFor(r);
       if (target) {
         fire.target = target.idx;
-        fire.proj = [this.newProj('yeti', r, target.s, target.x, target.y, 0, 0, 1.6, 2)];
+        if (it === 'yeti') fire.proj = [this.newProj('yeti', r, target.s, target.x, target.y, 0, 0, 1.6, 2)];
+        else {
+          // the comet arcs up over everyone and comes down on the leader wherever they are by then
+          const c = this.newProj('comet', r, r.s, r.x, r.y + 3, 0, 0, 3.2, 9);
+          c.s0 = r.s;
+          c.x0 = r.x;
+          c.y0 = r.y + 3;
+          c.dur = 3.2;
+          fire.proj = [c];
+        }
         fire.proj[0].target = target.idx;
+      }
+    } else if (it === 'portal') {
+      const target = this.leaderFor(r);
+      if (target && target.s > r.s) {
+        const mine = { s: r.s, x: r.x, y: r.y };
+        r.s = target.s;
+        r.x = target.x;
+        r.y = T.groundY(r.s, r.x);
+        r.grounded = true;
+        r.vy = 0;
+        r.grind = -1;
+        fire.target = target.idx;
+        this.portalTo(target, mine, r);
       }
     } else if (it === 'blizzard') {
       for (const o of this.riders) if (o !== r && o.s > r.s) this.blizzard(o);
@@ -933,6 +1026,55 @@ export class Sim {
     if (fire.proj) for (const p of fire.proj) this.projs.push(p);
     this.emit(fire);
     this.onFire?.(fire);
+  }
+
+  /** the Snow Portal: the leader is sent back to where the caster was */
+  portalTo(o: RState, to: { s: number; x: number; y: number }, from: RState | null): void {
+    if (!o.local) {
+      this.onRemoteHit?.(o, 'portal', from, to);
+      return;
+    }
+    if (o.shield > 0) {
+      o.shield = 0;
+      this.emit({ t: 'hit', r: o.idx, by: 'portal', blocked: true });
+      return;
+    }
+    o.s = to.s;
+    o.x = to.x;
+    o.y = this.track.groundY(o.s, o.x);
+    o.grounded = true;
+    o.vy = 0;
+    o.grind = -1;
+    o.spin = o.flip = 0;
+    o.spinV = o.flipV = 0;
+    o.uber = -1;
+    this.emit({ t: 'hit', r: o.idx, by: 'portal', blocked: false });
+  }
+
+  /** a giant yeti: straight down the middle of its trail at 150 km/h, flattening anyone in the way */
+  private rampageStep(r: RState, dt: number): void {
+    const T = this.track;
+    r.crash = r.spinout = r.stumble = 0;
+    r.grind = -1;
+    r.spin = r.flip = 0;
+    r.spinV = r.flipV = 0;
+    r.grab = 0;
+    r.uber = -1;
+    r.v += (41.7 - r.v) * Math.min(1, dt * 2.5);
+    const ls = T.lanes(r.s + 25);
+    let lane = ls[0];
+    for (const l of ls) if (r.x >= l[0] && r.x <= l[1]) lane = l;
+    if (ls.length === 2 && !(r.x >= lane[0] && r.x <= lane[1])) lane = Math.abs(r.x - (ls[0][0] + ls[0][1]) / 2) < Math.abs(r.x - (ls[1][0] + ls[1][1]) / 2) ? ls[0] : ls[1];
+    const mid = (lane[0] + lane[1]) / 2;
+    r.x += (mid - r.x) * Math.min(1, dt * 1.6);
+    r.head = 0;
+    r.lean = Math.sin(this.t * 10) * 0.3;
+    r.s += r.v * dt;
+    r.y = T.groundY(r.s, r.x);
+    r.vy = 0;
+    r.grounded = true;
+    for (const o of this.riders) if (o !== r && !o.finished && o.crash <= 0 && Math.abs(o.s - r.s) < 4 && Math.abs(o.x - r.x) < 3.5) this.applyHit(o, 'rampage', r);
+    if (r.s >= T.length) this.finish(r);
   }
 
   blizzard(o: RState): void {
@@ -979,6 +1121,34 @@ export class Sim {
         }
         p.r = Math.min(4.5, p.r + dt * 0.25);
         p.y = T.groundY(p.s, p.x) + p.r;
+      } else if (p.kind === 'comet') {
+        const t = this.riders[p.target];
+        const k = Math.min(1, 1 - Math.max(0, p.ttl) / (p.dur ?? 3));
+        if (t) {
+          p.s = (p.s0 ?? p.s) + (t.s - (p.s0 ?? p.s)) * k;
+          p.x = (p.x0 ?? p.x) + (t.x - (p.x0 ?? p.x)) * k;
+          p.y = (p.y0 ?? p.y) + (t.y + 1 - (p.y0 ?? p.y)) * k + Math.sin(k * Math.PI) * 70;
+        }
+        if (p.ttl <= 0 && !p.done) {
+          p.done = true;
+          this.emit({ t: 'boom', r: p.owner, s: p.s, x: p.x, y: p.y });
+          // everyone this game simulates near the blast goes down (each player's game decides for their own rider)
+          for (const o of this.riders) {
+            if (!o.local || o.finished || o.idx === p.owner) continue;
+            if (Math.abs(o.s - p.s) < p.r && Math.abs(o.x - p.x) < p.r) {
+              const blocked = o.shield > 0;
+              this.applyHit(o, 'comet', null);
+              this.onHit?.({ t: 'hit', r: o.idx, by: 'comet', blocked }, -1);
+            }
+          }
+        }
+      } else if (p.kind === 'penguin') {
+        p.x += p.vx * dt;
+        const ls = T.lanes(p.s);
+        let lane = ls[0];
+        for (const l of ls) if (p.x >= l[0] - 2 && p.x <= l[1] + 2) lane = l;
+        if (p.x < lane[0] + 1 || p.x > lane[1] - 1) p.vx = -p.vx;
+        p.y = T.groundY(p.s, p.x);
       } else if (p.kind === 'yeti') {
         const t = this.riders[p.target];
         if (t) {
@@ -991,16 +1161,19 @@ export class Sim {
     // hits are decided by whoever simulates the victim
     for (const p of this.projs) {
       if (p.ttl <= 0) continue;
+      if (p.kind === 'comet') continue;
       for (const o of this.riders) {
         if (!o.local || o.finished) continue;
         if (p.kind === 'yeti') {
           if (o.idx === p.target && p.ttl <= 0.05) {
+          if (o.rampage > 0) continue;
             this.applyHit(o, 'yeti', null);
             p.ttl = 0;
             this.onHit?.({ t: 'hit', r: o.idx, by: 'yeti', blocked: false }, p.id);
           }
           continue;
         }
+        if (o.rampage > 0) continue;
         if (o.idx === p.owner && p.kind !== 'mine') continue;
         if (o.idx === p.owner && p.kind === 'mine' && p.ttl > 43) continue;
         const ds = Math.abs(o.s - p.s);
@@ -1008,17 +1181,18 @@ export class Sim {
         const reach = p.r + 0.7;
         if (ds < reach && dx < reach && Math.abs(o.y + 1 - p.y) < p.r + 1.6) {
           const blocked = o.shield > 0;
-          this.applyHit(o, p.kind === 'mine' ? 'mine' : p.kind, null);
+          const by: ItemKind = p.kind === 'penguin' ? 'penguins' : (p.kind as ItemKind);
+          this.applyHit(o, by, null);
           if (p.kind !== 'avalanche') p.ttl = 0;
-          this.onHit?.({ t: 'hit', r: o.idx, by: p.kind === 'mine' ? 'mine' : p.kind, blocked }, p.kind !== 'avalanche' ? p.id : -1);
+          this.onHit?.({ t: 'hit', r: o.idx, by, blocked }, p.kind !== 'avalanche' ? p.id : -1);
         }
       }
     }
-    this.projs = this.projs.filter((p) => p.ttl > 0 && p.s < T.length + 50);
+    this.projs = this.projs.filter((p) => (p.ttl > 0 || (p.kind === 'comet' && !p.done)) && p.s < T.length + 50);
   }
 
   applyHit(o: RState, by: ItemKind | 'shove' | 'hazard', from: RState | null): void {
-    if (o.crash > 0 || o.finished) return;
+    if (o.crash > 0 || o.finished || o.rampage > 0) return;
     if (!o.local) {
       this.onRemoteHit?.(o, by, from);
       return;
@@ -1039,14 +1213,14 @@ export class Sim {
       o.stumble = 0.9 - stab * 0.05;
       o.v *= 0.82;
       o.x += from ? Math.sign(o.x - from.x || 1) * 1.2 : 0;
-    } else if (by === 'snowball' || by === 'mine') {
+    } else if (by === 'snowball' || by === 'mine' || by === 'penguins' || by === 'decoy') {
       o.spinout = 1.3 - stab * 0.05;
       o.v *= 0.55;
       if (!o.grounded) this.wipeout(o);
     } else {
       this.wipeout(o);
-      o.crash += by === 'yeti' ? 0.6 : 0.2;
-      o.v *= 0.6;
+      o.crash += by === 'yeti' || by === 'comet' ? 0.6 : by === 'rampage' ? 0.9 : 0.2;
+      o.v *= by === 'rampage' ? 0.3 : 0.6;
     }
     this.emit({ t: 'hit', r: o.idx, by, blocked: false });
   }

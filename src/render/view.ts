@@ -101,6 +101,7 @@ export class View {
   sim: Sim | null = null;
   riders: RiderView[] = [];
   projMeshes = new Map<number, THREE.Object3D>();
+  bigYetis = new Map<number, ReturnType<typeof bigYeti>>();
   spray = new Particles(700, 0.32, false);
   sparks = new Particles(400, 0.45, true);
   fall: THREE.Points | null = null;
@@ -195,6 +196,8 @@ export class View {
     this.riders = [];
     for (const m of this.projMeshes.values()) m.removeFromParent();
     this.projMeshes.clear();
+    for (const y of this.bigYetis.values()) y.g.removeFromParent();
+    this.bigYetis.clear();
     if (this.fall) this.scene.remove(this.fall);
     this.fall = null;
     this.world = null;
@@ -253,6 +256,16 @@ export class View {
     this.shake = Math.max(this.shake, amount);
   }
 
+  /** the Frost Comet landing */
+  boom(sim: Sim, s: number, x: number, y: number): void {
+    sim.track.world(s, x, y, tmp);
+    const c = new THREE.Color();
+    for (let i = 0; i < 90; i++) this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 30, Math.random() * 18, (Math.random() - 0.5) * 30, 0.9 + Math.random() * 0.6, c.setHSL(0.5 + Math.random() * 0.12, 1, 0.75));
+    for (let i = 0; i < 60; i++) this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 20, 4 + Math.random() * 10, (Math.random() - 0.5) * 20, 1.2, COL.white);
+    const me = sim.riders[this.follow];
+    if (me && Math.abs(me.s - s) < 40) this.kick(1.2);
+  }
+
   burst(r: RState, color: number, n: number): void {
     if (!this.sim) return;
     this.sim.track.world(r.s, r.x, r.y + 1, tmp);
@@ -291,6 +304,38 @@ export class View {
       rv.shadow.visible = show && d2 > 26 * 26;
       m.castShadows(d2 < 30 * 30);
       if (!show) return;
+      // a rider on a Yeti Rampage is drawn as a giant running yeti
+      if (r.rampage > 0) {
+        m.root.visible = false;
+        rv.shadow.visible = false;
+        let y = this.bigYetis.get(i);
+        if (!y) {
+          y = bigYeti();
+          this.scene.add(y.g);
+          this.bigYetis.set(i, y);
+        }
+        y.g.visible = true;
+        y.g.position.copy(m.root.position);
+        y.g.rotation.set(0, T.yawAt(r.s) + Math.sin(this.t * 10) * 0.08, 0);
+        const run = this.t * 11;
+        y.armL.rotation.x = Math.sin(run) * 1.1 - 0.4;
+        y.armR.rotation.x = -Math.sin(run) * 1.1 - 0.4;
+        y.legL.rotation.x = -Math.sin(run) * 0.8;
+        y.legR.rotation.x = Math.sin(run) * 0.8;
+        y.body.position.y = 3.2 + Math.abs(Math.sin(run)) * 0.35;
+        for (let j = 0; j < 4; j++) {
+          T.world(r.s - 1.5, r.x + (Math.random() - 0.5) * 4, r.y + 0.2, tmp);
+          this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 9, 3 + Math.random() * 5, (Math.random() - 0.5) * 9, 0.7, snowC);
+        }
+        return;
+      }
+      const by = this.bigYetis.get(i);
+      if (by) by.g.visible = false;
+      // moon boots: a glow trail in the air
+      if (r.moon > 0 && !r.grounded && Math.random() < 0.8) {
+        T.world(r.s, r.x, r.y + 0.8, tmp);
+        this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 1.5, Math.random(), (Math.random() - 0.5) * 1.5, 0.6, COL.x.setHSL(0.6, 0.6, 0.85));
+      }
       const yaw = T.yawAt(r.s) - r.head;
       const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(r.s)) : Math.atan(T.gradeAt(r.s)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
       m.root.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -364,6 +409,12 @@ export class View {
         }
       }
     });
+    // only draw the scenery near the rider (the fog hides the rest anyway)
+    const fs0 = sim.riders[this.follow]?.s ?? this.camS;
+    for (const sg of this.world.segments) {
+      const on = sg.s1 > fs0 - 350 && sg.s0 < fs0 + 1150;
+      for (const o of sg.objs) o.visible = on;
+    }
     // item boxes spin and vanish while taken
     const gems = this.world.gems;
     if (gems) {
@@ -424,7 +475,13 @@ export class View {
         if (p.kind === 'snowball') m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 1), mat(0xffffff, 0.3));
         else if (p.kind === 'mine') m = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.6, 0.15, 8), new THREE.MeshLambertMaterial({ color: 0x9fe8ff, emissive: 0x3fb8ff, emissiveIntensity: 0.6, transparent: true, opacity: 0.85 }));
         else if (p.kind === 'avalanche') m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), mat(0xf2f7ff));
-        else m = yetiModel();
+        else if (p.kind === 'comet') m = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4, 2), new THREE.MeshBasicMaterial({ color: 0xbff4ff }));
+        else if (p.kind === 'penguin') m = penguinModel();
+        else if (p.kind === 'decoy') {
+          const g = new THREE.OctahedronGeometry(0.95, 0);
+          g.scale(1, 1.25, 1);
+          m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xff3fa0, flatShading: true, transparent: true, opacity: 0.92 }));
+        } else m = yetiModel();
         this.scene.add(m);
         this.projMeshes.set(p.id, m);
       }
@@ -441,6 +498,14 @@ export class View {
         T.world(p.s + 3, p.x + (1 - k) * side * (p.x > 0 ? -1 : 1), p.y + Math.sin(k * Math.PI) * 6, tmp);
         m.position.set(tmp.x, tmp.y, tmp.z);
         m.rotation.y = T.yawAt(p.s) + Math.PI;
+      } else if (p.kind === 'comet') {
+        for (let j = 0; j < 4; j++) this.sparks.spawn(tmp.x + (Math.random() - 0.5) * 2, tmp.y + (Math.random() - 0.5) * 2, tmp.z + (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, 0.7, COL.x.setHSL(0.52 + Math.random() * 0.1, 1, 0.7));
+      } else if (p.kind === 'penguin') {
+        m.rotation.y = T.yawAt(p.s) + (p.vx > 0 ? -Math.PI / 2 : Math.PI / 2);
+        m.rotation.z = Math.sin(this.t * 9 + p.id) * 0.18;
+      } else if (p.kind === 'decoy') {
+        m.rotation.y = this.t * 1.6;
+        (m as THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>).material.color.setHSL((this.t * 0.4) % 1, 1, 0.55);
       } else if (p.kind === 'snowball') m.rotation.x += 0.3;
       else m.rotation.y = T.yawAt(p.s);
     }
@@ -588,4 +653,84 @@ function yetiModel(): THREE.Group {
   armR.rotation.z = 2.4;
   g.add(body, head, face, eyeL, eyeR, armL, armR);
   return g;
+}
+
+/** a penguin: black back, white front, orange beak and feet */
+function penguinModel(): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.45, 4, 10), new THREE.MeshStandardMaterial({ color: 0x1b1d26, roughness: 0.6 }));
+  body.position.y = 0.6;
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.27, 14, 10), new THREE.MeshStandardMaterial({ color: 0xf6f8ff, roughness: 0.7 }));
+  belly.scale.set(1, 1.45, 0.6);
+  belly.position.set(0, 0.55, 0.15);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), new THREE.MeshStandardMaterial({ color: 0x1b1d26, roughness: 0.6 }));
+  head.position.y = 1.12;
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.2, 8), new THREE.MeshStandardMaterial({ color: 0xff9a1f }));
+  beak.rotation.x = Math.PI / 2;
+  beak.position.set(0, 1.1, 0.27);
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  eyeL.position.set(-0.09, 1.18, 0.2);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.09;
+  const feet = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.22), new THREE.MeshStandardMaterial({ color: 0xff9a1f }));
+  feet.position.set(0, 0.03, 0.08);
+  for (const x of [-0.33, 0.33]) {
+    const fl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.4, 0.18), new THREE.MeshStandardMaterial({ color: 0x1b1d26 }));
+    fl.position.set(x, 0.65, 0);
+    fl.rotation.z = x > 0 ? -0.4 : 0.4;
+    g.add(fl);
+  }
+  g.add(body, belly, head, beak, eyeL, eyeR, feet);
+  g.scale.setScalar(1.3);
+  return g;
+}
+
+/** the Yeti Rampage: a giant shaggy yeti, about 7 m tall, built to run */
+function bigYeti(): { g: THREE.Group; body: THREE.Group; armL: THREE.Group; armR: THREE.Group; legL: THREE.Group; legR: THREE.Group } {
+  const fur = new THREE.MeshStandardMaterial({ color: 0xeef3fb, roughness: 0.95, flatShading: true });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x5d7a99, roughness: 0.7 });
+  const g = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 3.2;
+  g.add(body);
+  const torso = new THREE.Mesh(new THREE.IcosahedronGeometry(1.7, 1), fur);
+  torso.scale.set(1.15, 1.25, 0.95);
+  body.add(torso);
+  const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 1), fur);
+  head.position.set(0, 2.2, 0.35);
+  body.add(head);
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 12), skin);
+  face.scale.set(1, 0.85, 0.55);
+  face.position.set(0, 2.1, 1.0);
+  body.add(face);
+  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x2a0d14 }));
+  mouth.scale.set(1.1, 0.75, 0.4);
+  mouth.position.set(0, 1.85, 1.28);
+  body.add(mouth);
+  for (const x of [-0.24, 0.24]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe24a }));
+    eye.position.set(x, 2.35, 1.2);
+    body.add(eye);
+  }
+  const limb = (x: number, y: number, len: number, r: number) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, 0);
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), fur);
+    m.position.y = -len / 2 - r * 0.4;
+    pivot.add(m);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(r * 1.15, 10, 8), skin);
+    hand.position.y = -len - r;
+    pivot.add(hand);
+    return pivot;
+  };
+  const armL = limb(-1.85, 1.1, 2.3, 0.45);
+  const armR = limb(1.85, 1.1, 2.3, 0.45);
+  body.add(armL, armR);
+  const legL = limb(-0.8, 1.6, 1.4, 0.55);
+  const legR = limb(0.8, 1.6, 1.4, 0.55);
+  g.add(legL, legR);
+  g.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+  });
+  return { g, body, armL, armR, legL, legR };
 }

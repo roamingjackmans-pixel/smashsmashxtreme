@@ -36,11 +36,38 @@ export interface WorldBits {
   animated: ((t: number) => void)[];
   sky: THREE.Mesh;
   skyGroup: THREE.Group;
+  /** scenery by 400 m stretch of the course, so far-off stretches can be skipped */
+  segments: { s0: number; s1: number; objs: THREE.Object3D[] }[];
 }
 
 export function buildWorld(T: Track, theme: Theme): WorldBits {
   const group = new THREE.Group();
   const animated: ((t: number) => void)[] = [];
+  // the course is long: scenery goes in 400 m sections, and only the sections near the rider are drawn
+  const SEG = 400;
+  const segments: WorldBits['segments'] = [];
+  const segOf = (s: number) => {
+    const k = Math.max(0, Math.floor(s / SEG));
+    while (segments.length <= k) segments.push({ s0: segments.length * SEG, s1: (segments.length + 1) * SEG, objs: [] });
+    return segments[k];
+  };
+  /** one instanced mesh per section for a list of placed copies */
+  const instanced = (geo: THREE.BufferGeometry, material: THREE.Material, items: { s: number; m: THREE.Matrix4 }[], receive = false) => {
+    const by = new Map<number, THREE.Matrix4[]>();
+    for (const it of items) {
+      const k = Math.max(0, Math.floor(it.s / SEG));
+      if (!by.has(k)) by.set(k, []);
+      by.get(k)!.push(it.m);
+    }
+    for (const [k, list] of by) {
+      const im = new THREE.InstancedMesh(geo, material, list.length);
+      list.forEach((m, i) => im.setMatrixAt(i, m));
+      im.computeBoundingSphere();
+      im.receiveShadow = receive;
+      group.add(im);
+      segOf(k * SEG).objs.push(im);
+    }
+  };
   const R = rng(T.course.seed + 7);
 
   // ---------------------------------------------------------------- the snow, in 80 m chunks: smooth, textured, with
@@ -110,6 +137,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, snowMat);
+    segOf(i0 * DS).objs.push(m);
     m.receiveShadow = true;
     group.add(m);
   }
@@ -356,7 +384,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   // ---------------------------------------------------------------- beside the course
   const decorGeo = theme.decor === 'pines' ? pineGeometry() : theme.decor === 'ice' ? new THREE.OctahedronGeometry(1, 0) : spireGeometry();
   const decorMat = theme.decor === 'ice' ? new THREE.MeshLambertMaterial({ color: theme.accent2, emissive: theme.accent2, emissiveIntensity: 0.35, flatShading: true }) : new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  const mats4: THREE.Matrix4[] = [];
+  const mats4: { s: number; m: THREE.Matrix4 }[] = [];
   for (let s = -40; s < T.length + 120; s += 3.2) {
     for (const side of [-1, 1]) {
       if (R() < 0.35) continue;
@@ -370,7 +398,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
         new THREE.Quaternion().setFromEuler(new THREE.Euler(theme.decor === 'ice' ? (R() - 0.5) * 0.5 : 0, R() * 6.28, theme.decor === 'ice' ? (R() - 0.5) * 0.5 : 0)),
         theme.decor === 'ice' ? new THREE.Vector3(sc * 0.6, sc * 2.6, sc * 0.6) : new THREE.Vector3(sc, sc * (0.9 + R() * 0.4), sc),
       );
-      mats4.push(m);
+      mats4.push({ s, m });
     }
   }
   // trees (or crystals, or spires) up on the ridges between trails
@@ -380,12 +408,9 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     const x = c + (R() - 0.5) * I * 0.9;
     T.world(s2, x, T.baseY(s2, x), tmp);
     const sc = 0.8 + R() * 0.9;
-    mats4.push(new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y - 0.3, tmp.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R() * 6.28, 0)), theme.decor === 'ice' ? new THREE.Vector3(sc * 0.6, sc * 2.6, sc * 0.6) : new THREE.Vector3(sc, sc, sc)));
+    mats4.push({ s: s2, m: new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y - 0.3, tmp.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R() * 6.28, 0)), theme.decor === 'ice' ? new THREE.Vector3(sc * 0.6, sc * 2.6, sc * 0.6) : new THREE.Vector3(sc, sc, sc)) });
   }
-  const inst = new THREE.InstancedMesh(decorGeo, decorMat, mats4.length);
-  mats4.forEach((m, i) => inst.setMatrixAt(i, m));
-  inst.computeBoundingSphere();
-  group.add(inst);
+  instanced(decorGeo, decorMat, mats4);
 
   if (theme.decor === 'lava') {
     // glowing lava rivers down both outer slopes
@@ -476,7 +501,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   // ---------------------------------------------------------------- rock outcrops: along the edges and on the ridges
   {
     const variants = [0, 1, 2].map((v) => rockGeometry(T.course.seed + v * 31, theme));
-    const lists: THREE.Matrix4[][] = [[], [], []];
+    const lists: { s: number; m: THREE.Matrix4 }[][] = [[], [], []];
     const o = new THREE.Object3D();
     const place = (s: number, x: number, sc: number, sink: number) => {
       T.world(s, x, T.baseY(s, x) - sc * sink, tmp);
@@ -484,7 +509,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
       o.rotation.set((R() - 0.5) * 0.4, R() * 6.28, (R() - 0.5) * 0.4);
       o.scale.set(sc * (0.8 + R() * 0.6), sc * (0.5 + R() * 0.5), sc * (0.8 + R() * 0.6));
       o.updateMatrix();
-      lists[Math.floor(R() * 3)].push(o.matrix.clone());
+      lists[Math.floor(R() * 3)].push({ s, m: o.matrix.clone() });
     };
     for (let s = 0; s < T.length + 60; s += 9) {
       const w = T.wAt(s);
@@ -495,15 +520,9 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
         if (R() < 0.5) place(s + R() * 8, c + (R() - 0.5) * I * 0.6, 2 + R() * 3, 0.25);
       }
     }
-    variants.forEach((g, v) => {
-      if (!lists[v].length) return;
-      const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), lists[v].length);
-      lists[v].forEach((m, i) => im.setMatrixAt(i, m));
-      im.computeBoundingSphere();
-      // they take shadows but do not cast them (an instanced mesh would redraw the whole course into the shadow map)
-      im.receiveShadow = true;
-      group.add(im);
-    });
+    // they take shadows but do not cast them
+    const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+    variants.forEach((g, v) => instanced(g, rockMat, lists[v], true));
   }
 
   // ---------------------------------------------------------------- banner flags on tall poles along the course
@@ -650,7 +669,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     }
     animated.push((t) => (auroraMat.uniforms.t.value = t));
   }
-  return { group, boxes, gems, gemPos, padTex, animated, sky, skyGroup };
+  return { group, boxes, gems, gemPos, padTex, animated, sky, skyGroup, segments };
 }
 
 let pineGeo: THREE.BufferGeometry | null = null;

@@ -18,7 +18,7 @@ function run(courseIdx: number, event: 'race' | 'showoff', skill: number, seed =
   const stats = new Map<number, { tricks: number; crashes: number; maxV: number; pts: number; ubers: number; items: number; air: number; best: string }>();
   sim.riders.forEach((r) => stats.set(r.idx, { tricks: 0, crashes: 0, maxV: 0, pts: 0, ubers: 0, items: 0, air: 0, best: "" }));
   const dt = 1 / 60;
-  for (let i = 0; i < 60 * 240 && !sim.riders.every((r) => r.finished); i++) {
+  for (let i = 0; i < 60 * 900 && !sim.riders.every((r) => r.finished); i++) {
     const inputs = new Map<number, Input>();
     for (const r of sim.riders) inputs.set(r.idx, botInput(sim, r, dt));
     sim.step(dt, inputs);

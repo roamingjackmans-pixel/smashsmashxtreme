@@ -341,7 +341,7 @@ function howTo(): void {
       <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
       <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump to hop off; spin off for a bonus.<br><br>
       <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Ubers take time, so save them for big air. Wipe out and you lose XTREME.<br><br>
-      <b class="x">Items</b><br>Smash the ? boxes: ❄️ snowballs, 🧊 ice patch, ⛄ avalanche, 🦍 yeti (jumps the leader), 🚀 rocket, 🫧 bubble shield, 🌨️ blizzard. The further back you are, the better your luck.<br><br>
+      <b class="x">Items</b><br>Smash the mystery gems. The further back you are, the wilder your luck: leaders get ❄️ snowballs, 🧊 ice patches, 🫧 bubbles and the 🎁 Decoy Gem (a fake gem dropped behind you); the middle gets 🧲 Snow Magnets, 🌙 Moon Boots, 🐧 Penguin Parades and 🚀 rockets; the back gets ⛄ avalanches, 🦍 yetis and 🌨️ blizzards on the leaders, and the ☄️ Frost Comet that arcs over everyone onto whoever is 1st. Only the very back can roll the 🦶 Yeti Rampage (become a giant yeti and flatten everyone at 150 km/h) or the 🌀 Snow Portal (swap places with 1st).<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y shove · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
       <b class="x">Medals and upgrades</b><br>Golds unlock riders, courses, boards and skis. Medals also earn that rider upgrade points for their stats, spent in the Locker: on each event bronze gives 3, silver 3 more and gold the last 4 (a straight gold gives all 10). Starters get little air and slow spins; upgrades and better gear fix that. Each rider's outfits unlock with their own golds and their Trick Book.
     </div>`);
@@ -653,6 +653,7 @@ function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, course
 // ------------------------------------------------------------------ events from the sim
 
 let lastPad = 0;
+let roarT = 0;
 let slowmo = 0;
 let lastBump = 0;
 function handleEvent(e: SimEvent): void {
@@ -726,6 +727,18 @@ function handleEvent(e: SimEvent): void {
         sfx.yeti();
       }
       if (e.item === 'blizzard' && !mine && (sim.riders[R.me]?.s ?? 0) > (shooter?.s ?? 0)) hud.bad('🌨️ BLIZZARD!');
+      if (e.item === 'comet' && e.target === R.me) {
+        hud.bad('☄️ FROST COMET INCOMING!');
+        rumble(0.4, 300);
+      }
+      if (e.item === 'rampage') {
+        if (mine) {
+          hud.big('YETI RAMPAGE!', true, 1600);
+          say('Raaaaaaah!', true);
+        }
+        if (mine || (shooter && Math.abs(shooter.s - sim.riders[R.me].s) < 120)) sfx.roar();
+      }
+      if (e.item === 'portal' && (mine || e.target === R.me)) sfx.portal();
       if (mine) hud.bad(`${ITEM_INFO[e.item].icon} ${ITEM_INFO[e.item].name}!`);
       break;
     }
@@ -738,7 +751,7 @@ function handleEvent(e: SimEvent): void {
           rumble(1, 300);
           sfx.hit();
           view.kick(0.8);
-          hud.bad(e.by === 'yeti' ? 'YETI SMASH!' : e.by === 'shove' ? 'SHOVED!' : e.by === 'hazard' ? 'OUCH!' : 'HIT!');
+          hud.bad(e.by === 'yeti' ? 'YETI SMASH!' : e.by === 'rampage' ? 'FLATTENED BY A YETI!' : e.by === 'comet' ? 'COMET STRIKE!' : e.by === 'portal' ? '🌀 PORTALED!' : e.by === 'penguins' ? 'PENGUINED!' : e.by === 'decoy' ? 'IT WAS A DECOY!' : e.by === 'shove' ? 'SHOVED!' : e.by === 'hazard' ? 'OUCH!' : 'HIT!');
         }
       } else if (v && Math.abs(v.s - sim.riders[R.me].s) < 40) sfx.hit();
       break;
@@ -755,6 +768,12 @@ function handleEvent(e: SimEvent): void {
         lastBump = performance.now();
       }
       break;
+    case 'boom': {
+      view.boom(sim, e.s, e.x, e.y);
+      const meR = sim.riders[R.me];
+      if (meR && Math.abs(meR.s - e.s) < 200) sfx.boom();
+      break;
+    }
     case 'uberStart':
       if (mine) {
         say(e.name);
@@ -989,6 +1008,11 @@ function frame(now: number): void {
         }
       }
       const me = sim.riders[R.me];
+      roarT -= dt;
+      if (roarT <= 0 && me && sim.riders.some((o) => o.rampage > 0 && Math.abs(o.s - me.s) < 120)) {
+        sfx.roar();
+        roarT = 0.85 + Math.random() * 0.3;
+      }
       if (me && !R.ended) {
         rideSound(me.v, me.grounded, me.lean, me.grind >= 0);
         hud.update(sim, R.me);

@@ -45,7 +45,7 @@ type Msg =
   | { k: 'st'; d: number[] }
   | { k: 'fire'; e: SimEvent & { t: 'fire' } }
   | { k: 'hit'; projId: number; r: number; by: string; blocked: boolean }
-  | { k: 'smack'; r: number; by: string; from: number }
+  | { k: 'smack'; r: number; by: string; from: number; to?: { s: number; x: number; y: number } }
   | { k: 'end'; results: Result[] }
   | { k: 'lobby' };
 
@@ -164,8 +164,8 @@ export class Online {
       if (this.host) this.socket?.emit('host:msg', m);
       else this.socket?.emit('guest:msg', m);
     };
-    sim.onRemoteHit = (o, by, from) => {
-      const m: Msg = { k: 'smack', r: o.idx, by, from: from?.idx ?? -1 };
+    sim.onRemoteHit = (o, by, from, to) => {
+      const m: Msg = { k: 'smack', r: o.idx, by, from: from?.idx ?? -1, to };
       if (this.host) this.socket?.emit('host:msg', m);
       else this.socket?.emit('guest:msg', m);
     };
@@ -265,16 +265,18 @@ export class Online {
     const r = sim.riders[m.r];
     if (r && !r.local) this.onEvent({ t: 'hit', r: m.r, by: m.by as never, blocked: m.blocked });
   }
-  private smack(m: { r: number; by: string; from: number }): void {
+  private smack(m: { r: number; by: string; from: number; to?: { s: number; x: number; y: number } }): void {
     const sim = this.sim!;
     const o = sim.riders[m.r];
-    if (o?.local) sim.applyHit(o, m.by as never, sim.riders[m.from] ?? null);
+    if (!o?.local) return;
+    if (m.by === 'portal' && m.to) sim.portalTo(o, m.to, sim.riders[m.from] ?? null);
+    else sim.applyHit(o, m.by as never, sim.riders[m.from] ?? null);
   }
 }
 
 // a rider's state as numbers: [idx, s, x, y, head, v, vy, flags, spin, flip, grab, uber, uberT, tumble, lean, charge, score, finishT, letters]
 function pack(r: RState): number[] {
-  const flags = (r.grounded ? 1 : 0) | (r.grind >= 0 ? 2 : 0) | (r.crash > 0 ? 4 : 0) | (r.finished ? 8 : 0) | (r.shield > 0 ? 16 : 0) | (r.spinout > 0 ? 32 : 0) | (r.xtreme ? 64 : 0) | (r.boosting ? 128 : 0) | (r.rocket > 0 ? 256 : 0) | (r.tweak ? 512 : 0);
+  const flags = (r.grounded ? 1 : 0) | (r.grind >= 0 ? 2 : 0) | (r.crash > 0 ? 4 : 0) | (r.finished ? 8 : 0) | (r.shield > 0 ? 16 : 0) | (r.spinout > 0 ? 32 : 0) | (r.xtreme ? 64 : 0) | (r.boosting ? 128 : 0) | (r.rocket > 0 ? 256 : 0) | (r.tweak ? 512 : 0) | (r.rampage > 0 ? 1024 : 0) | (r.moon > 0 ? 2048 : 0);
   const f = (n: number) => Math.round(n * 100) / 100;
   return [r.idx, f(r.s), f(r.x), f(r.y), f(r.head), f(r.v), f(r.vy), flags, f(r.spin), f(r.flip), r.grab, r.uber, f(r.uberT), f(r.tumble), f(r.lean), f(r.charge), r.score, f(r.finishT), r.letters];
 }
@@ -298,6 +300,8 @@ function unpack(r: RState, d: number[], now: number): void {
   r.boosting = !!(fl & 128);
   r.rocket = fl & 256 ? 0.5 : 0;
   r.tweak = !!(fl & 512);
+  r.rampage = fl & 1024 ? 1 : 0;
+  r.moon = fl & 2048 ? 1 : 0;
   r.spin = d[8];
   r.flip = d[9];
   r.grab = d[10];
