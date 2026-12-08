@@ -14,6 +14,7 @@ import { padNav } from './ui/padnav';
 import { account, forgot, Friends, onAccount, resetPassword, restore, signIn, signOut, type Friend, type FriendsView } from './net/api';
 import { Online, type Result, type StartMsg } from './net/online';
 import { raceEntrants } from './net/entrants';
+import { runStatsHtml } from './ui/runStats';
 import { smoothProxies } from './net/sync';
 import { View } from './render/view';
 import { bookPct, courseUnlocked, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor } from './save';
@@ -311,13 +312,15 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
             : '<span class="hint">Owned</span>'
           : `<button class="smallbtn" data-buy="${c.id}" ${(profile.coins ?? 0) >= c.price ? '' : 'disabled'}>🪙 ${c.price.toLocaleString()}</button>`;
         const outline = tryOn === c.id ? 'outline:2px solid var(--cyan)' : worn ? 'outline:2px solid var(--yellow)' : '';
-        return `<div class="seat" data-try="${c.id}" style="cursor:pointer;${outline}"><div class="who">${esc(c.name)}<div class="hint" style="font-weight:400">${esc(c.blurb)}${tag}</div></div>${btn}</div>`;
+        // a Try button too, so a controller (which moves between buttons) can try things on before buying
+        const tryBtn = `<button class="smallbtn ${tryOn === c.id ? 'alt' : 'ghost'}" data-tryb="${c.id}">${tryOn === c.id ? 'On ✓' : 'Try'}</button>`;
+        return `<div class="seat" data-try="${c.id}" style="cursor:pointer;${outline}"><div class="who">${esc(c.name)}<div class="hint" style="font-weight:400">${esc(c.blurb)}${tag}</div></div><span class="row" style="gap:6px;flex-wrap:nowrap">${tryBtn}${btn}</span></div>`;
       })
       .join('');
     const c = cosmeticById(tryOn ?? undefined);
     d.querySelector('#info')!.innerHTML = c
       ? `<h3 class="x" style="margin:0">${esc(c.name)}</h3><p>${esc(c.blurb)}</p><p class="hint">${profile.owned.includes(c.id) ? 'Owned' : `🪙 ${c.price.toLocaleString()}`}${c.slot ? ' · changes how your ' + SLOT_NAMES[c.slot] + ' look, for everyone' : ''}</p>`
-      : `<h3 class="x" style="margin:0">${CAT_NAMES[cat]}</h3><p class="hint">Win coins in races and showoffs: 1st 500, 2nd 250, 3rd 100 (a showoff pays the same for gold, silver and bronze). Pick anything to try it on.</p>`;
+      : `<h3 class="x" style="margin:0">${CAT_NAMES[cat]}</h3><p class="hint">Win coins in races and showoffs: 1st 500, 2nd 250, 3rd 100 (a showoff pays the same for gold, silver and bronze). Pick anything (or its Try button) to try it on.</p>`;
     on(d, '[data-cat]', (el) => {
       cat = el.dataset.cat as CosCat;
       tryOn = null;
@@ -329,7 +332,13 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
       preview();
       draw();
     });
-    d.querySelectorAll<HTMLElement>('[data-buy], [data-eq]').forEach((b) => b.addEventListener('click', (e) => e.stopPropagation()));
+    d.querySelectorAll<HTMLElement>('[data-buy], [data-eq], [data-tryb]').forEach((b) => b.addEventListener('click', (e) => e.stopPropagation()));
+    on(d, '[data-tryb]', (el) => {
+      // press again to take it off
+      tryOn = tryOn === el.dataset.tryb ? null : el.dataset.tryb!;
+      preview();
+      draw();
+    });
     on(d, '[data-buy]', (el) => {
       const c2 = cosmeticById(el.dataset.buy)!;
       if ((profile.coins ?? 0) < c2.price || profile.owned.includes(c2.id)) return;
@@ -479,7 +488,7 @@ function howTo(): void {
       <b class="x">On the snow</b><br>A/D or ←/→ carve · W tuck for speed · S brake · Space: hold to crouch, let go to jump (let go right at a ramp's lip to fly highest) · Shift boost · E use item · F shove whoever is next to you<br><br>
       <b class="x">Wind up, then jump</b><br>Hold jump (A / Space) to crouch: the longer you crouch the higher you go, a tap barely leaves the snow and about half a second is a full jump. Landing takes the crouch away, so wind up again before the next one. While crouched you barely turn: the stick winds you up instead. Pull back for back flips, push forward for front flips, left or right for spins, then let go at the ramp's lip. A wound-up jump rotates fast in that direction (after a flip wind-up the stick only adds a small twist); an unwound jump spins and flips at half speed.<br><br>
       <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
-      <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump off a rail just like off the snow: hold jump to crouch while you grind, wind up a spin or flip with the stick, and let go to pop off already turning that way. Ride off the end without jumping and you just drop down to the snow.<br><br>
+      <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump off a rail just like off the snow: hold jump to crouch while you grind, wind up a spin or flip with the stick, and let go to pop off already turning that way. Ride off the end without jumping and you just drop down to the snow. Keep your balance while you grind: the meter shows which way you are tipping, so steer the other way to stay up (better Stability makes it easier). Tip too far and you slip off, losing that grind and your trick chain.<br><br>
       <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Ubers take time, so save them for big air. Wipe out and you lose XTREME.<br><br>
       <b class="x">Items</b><br>Smash the mystery gems. The further back you are, the wilder your luck: leaders get ❄️ snowballs, 🧊 ice patches, 🫧 bubbles and the 🎁 Decoy Gem (a fake gem dropped behind you); the middle gets 🧲 Snow Magnets, 🌙 Moon Boots, 🐧 Penguin Parades and 🚀 rockets; the back gets ⛄ avalanches, 🦍 yetis and 🌨️ blizzards on the leaders, and the ☄️ Frost Comet that arcs over everyone onto whoever is 1st. Only the very back can roll the 🦶 Yeti Rampage (become a giant yeti and flatten everyone at 150 km/h) or the 🌀 Snow Portal (swap places with a random rider ahead of you).<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y shove · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
@@ -1063,6 +1072,12 @@ function handleEvent(e: SimEvent): void {
         lastPad = performance.now();
       }
       break;
+    case 'slip':
+      if (mine) {
+        hud.big('Lost your balance!', false, 1200);
+        sfx.bump();
+      }
+      break;
     case 'bump':
       if (mine && performance.now() - lastBump > 300) {
         sfx.bump();
@@ -1136,11 +1151,12 @@ function finishSingle(): void {
   const gained = upgradePoints(R.riderId).earned - ptsBefore;
   if (gained > 0) unlocks.unshift(`+${gained} upgrade points for ${me.rider.name.split(' ')[0]}: spend them in the Locker`);
   const rows = [...sim.riders].sort((a, b) => a.place - b.place);
-  const d = screen(`<div class="panel results">
+  const d = screen(`<div class="panel results wide">
     <div class="title">${R.event === 'race' ? 'Race' : 'Showoff'} <em>results</em></div>
     <div class="hint">${esc(course.name)}${R.kind === 'career' ? ' · World Circuit' : ' · Quick Race'}</div>
     ${R.kind === 'career' ? `<div class="bigmedal" style="color:${medal ? ['', '#e0904a', '#dfe7ee', '#ffcf33'][medal] : '#ff7a9a'}">${medal ? `${medalName[medal]} medal!` : R.event === 'race' ? 'No medal: top 3 next time' : `No medal: ${course.showoff[0].toLocaleString()} for bronze`}</div>` : ''}
     <table>${rows.map((r) => `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(r.name)}</td><td>${R.event === 'race' ? fmtTime(r.finishT) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`).join('')}</table>
+    ${runStatsHtml(sim, rows.map((r) => r.idx), R.me)}
     ${coins ? `<div class="unlock">🪙 +${coins.toLocaleString()} coins for the Store</div>` : ''}
     ${newBest ? `<div class="unlock">⏱️ New personal best!</div>` : ''}
     ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in ${esc(me.rider.name.split(' ')[0])}'s Trick Book (${bookPct(R.riderId)}%)</div>` : ''}
@@ -1180,12 +1196,13 @@ function onlineResults(res: Result[]): void {
   const coins = mine ? coinsFor(R.event, mine.place, showMedal) : 0;
   profile.coins = (profile.coins ?? 0) + coins;
   save();
-  const d = screen(`<div class="panel results">
+  const d = screen(`<div class="panel results wide">
     <div class="title">${R.event === 'race' ? 'Race' : 'Showoff'} <em>results</em></div>
     <table>${rows.map((r) => {
       const x = sim.riders[r.idx];
       return `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(x?.name ?? '?')}${x?.bot ? ' 🤖' : ''}</td><td>${R.event === 'race' ? fmtTime(r.time) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`;
     }).join('')}</table>
+    ${runStatsHtml(sim, rows.map((r) => r.idx), R.me)}
     ${coins ? `<div class="unlock">🪙 +${coins.toLocaleString()} coins for the Store</div>` : ''}
     ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in the Trick Book</div>` : ''}
     <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-lobby><span>Back to lobby</span></button>' : '<span class="hint">Waiting for the host…</span>'}<button class="btn ghost" data-leave><span>Leave</span></button></div></div>`);

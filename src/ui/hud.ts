@@ -19,6 +19,9 @@ export class Hud {
   private dots: HTMLElement[] = [];
   private tricks: HTMLDivElement;
   private live: HTMLDivElement;
+  /** the balance meter, while grinding */
+  private bal: HTMLDivElement;
+  private balMark: HTMLElement;
   private bigEl: HTMLDivElement | null = null;
   private white: HTMLDivElement;
   private lines: HTMLDivElement;
@@ -31,7 +34,7 @@ export class Hud {
     this.el.innerHTML = `
       <div class="speedlines"></div><div class="white"></div><div class="flash"></div>
       <div class="place"></div><div class="clock"></div><div class="score"></div><div class="speed"></div>
-      <div class="prog"></div><div class="live"></div><div class="tricks"></div>
+      <div class="prog"></div><div class="live"></div><div class="bal"><i></i></div><div class="tricks"></div>
       <div class="boost"><div class="letters">${[...XTREME].map((c) => `<span>${c}</span>`).join('')}</div><div class="meter"><i></i></div></div>
       <div class="item"></div>
       <div class="keys">Steer/spin A D · Tuck/flip W S · Jump Space (hold) · Grabs J K L I · Boost Shift · Item E · Shove F · Uber: XTREME + Shift + grab · Esc pause</div>`;
@@ -48,6 +51,8 @@ export class Hud {
     this.prog = q('.prog');
     this.tricks = q('.tricks');
     this.live = q('.live');
+    this.bal = q('.bal');
+    this.balMark = q('.bal i');
     this.white = q('.white');
     this.lines = q('.speedlines');
     this.flashEl = q('.flash');
@@ -73,17 +78,16 @@ export class Hud {
     const r = sim.riders[me];
     if (!r) return;
     const show = sim.event === 'showoff';
-    if (!show && r.place !== this.last.place) {
+    // your place: by distance down the course in a race, by points in a showoff
+    if (r.place !== this.last.place) {
       this.place.innerHTML = `${ord(r.place)}<small>/${sim.riders.length}</small>`;
       this.last.place = r.place;
     }
-    if (show) this.place.innerHTML = '';
     const clk = show ? fmtTime(Math.max(0, sim.timeLimit - sim.clock)) : fmtTime(r.finished ? r.finishT : sim.clock);
     if (clk !== this.last.clock) {
       this.clock.textContent = clk;
       this.last.clock = clk;
-      this.clock.style.top = show ? '20px' : '';
-      this.clock.style.fontSize = show ? '40px' : '';
+      this.clock.style.fontSize = show ? '30px' : '';
       this.clock.style.color = show && sim.timeLimit - sim.clock < 10 ? '#ff5a7a' : '';
     }
     if (r.score !== this.last.score) {
@@ -116,10 +120,13 @@ export class Hud {
       const sm = this.item.querySelector('small');
       if (sm) sm.textContent = `Snowball x${r.ammo} · E`;
     }
+    // the tracker down the side: where everyone is on the course in a race; in a showoff, everyone's points (the
+    // bar runs to the gold score, or the leader's points once someone passes it)
     const L = sim.track.length;
+    const top = show ? Math.max(sim.course.showoff[2] ?? 1, ...sim.riders.map((o) => o.score), 1) : 1;
     sim.riders.forEach((o, i) => {
       const d = this.dots[i];
-      if (d) d.style.top = `${Math.min(100, (o.s / L) * 100)}%`;
+      if (d) d.style.top = `${Math.min(100, show ? (o.score / top) * 100 : (o.s / L) * 100)}%`;
     });
     this.white.style.opacity = r.blizz > 0 ? String(Math.min(1, r.blizz) * 0.85) : '0';
     // on the anime course the speed lines are bold manga lines, and they come in sooner
@@ -144,6 +151,14 @@ export class Hud {
       this.setLive(bits.join(' · ') + (r.chain > 0 ? ` <span class="chain">x${(1 + Math.min(8, r.chain + 1) * 0.25).toFixed(2)}</span>` : ''));
     } else if (r.grind >= 0) this.setLive(`Grinding ${r.grindT.toFixed(1)}s`);
     else this.setLive('');
+    // on a rail: where your balance is (keep the marker in the middle; past either end you fall off)
+    const grinding = r.grind >= 0;
+    this.bal.style.display = grinding ? '' : 'none';
+    if (grinding) {
+      const b = Math.max(-1, Math.min(1, r.bal));
+      this.balMark.style.left = `${50 + b * 50}%`;
+      this.bal.classList.toggle('danger', Math.abs(b) > 0.65);
+    }
   }
 
   private liveText = '';

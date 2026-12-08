@@ -105,6 +105,12 @@ export interface RState {
   crash: number;
   grind: number;
   grindT: number;
+  /** balance on a rail: -1..1 (past either end you fall off; + is tipping right), and how fast it is tipping */
+  bal: number;
+  balV: number;
+  /** just slipped off a rail: no catching one again for this long (seconds) */
+  noRail: number;
+  tally: Tally;
   fromRail: boolean;
   boost: number;
   boosting: boolean;
@@ -189,8 +195,32 @@ export type SimEvent =
   | { t: 'pad'; r: number }
   | { t: 'finish'; r: number; place: number }
   | { t: 'bump'; r: number }
+  | { t: 'slip'; r: number }
   | { t: 'uberStart'; r: number; name: string }
   | { t: 'boom'; r: number; s: number; x: number; y: number };
+
+/** a rider's run in numbers, for the stats at the end (counted by the game that runs the rider) */
+export interface Tally {
+  /** the biggest single trick: its name and points */
+  best: string;
+  bestPts: number;
+  tricks: number;
+  ubers: number;
+  /** bad landings and rocks (your own doing) */
+  wipeouts: number;
+  /** knocked down (or spun out) by someone else */
+  downed: number;
+  /** who did it: rider index -> times (a rider's knockdowns are everyone else's counts of them) */
+  by: Record<number, number>;
+  /** fell off a rail */
+  slips: number;
+  items: number;
+  /** longest air and longest grind (seconds), top speed (m/s) */
+  air: number;
+  grind: number;
+  top: number;
+}
+export const newTally = (): Tally => ({ best: '', bestPts: 0, tricks: 0, ubers: 0, wipeouts: 0, downed: 0, by: {}, slips: 0, items: 0, air: 0, grind: 0, top: 0 });
 
 export interface Entrant {
   riderId: string;
@@ -323,6 +353,10 @@ export class Sim {
         crash: 0,
         grind: -1,
         grindT: 0,
+        bal: 0,
+        balV: 0,
+        noRail: 0,
+        tally: newTally(),
         fromRail: false,
         boost: 0.25,
         boosting: false,
@@ -397,6 +431,7 @@ export class Sim {
 
   private stepRider(r: RState, inp: Input, dt: number): void {
     r.lastIn = inp;
+    if (!r.finished && r.v > r.tally.top) r.tally.top = r.v;
     if (r.finished) this.coast(r, dt);
     else this.ride(r, inp, dt);
   }
@@ -441,7 +476,7 @@ export class Sim {
       }
     }
     const w = T.wAt(r.s);
-    for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd', 'rampage', 'moon', 'magnet'] as const) r[k] = Math.max(0, r[k] - dt);
+    for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd', 'rampage', 'moon', 'magnet', 'noRail'] as const) r[k] = Math.max(0, r[k] - dt);
     // XTREME only lasts while you keep tricking. The clock runs everywhere but on a rail, and it only goes out on the
     // snow, so a trick still in the air at zero lands in time to fill it back up
     if (r.xtreme) {
@@ -626,11 +661,14 @@ export class Sim {
 
     const prevY = r.y;
     const rampBefore = T.rampH(r.s, r.x);
+    const sPrev = r.s;
     r.s += r.v * Math.cos(r.head) * dt;
     r.x += r.v * Math.sin(r.head) * dt;
     const gy = T.groundY(r.s, r.x);
-    // how fast the ground under us rises or falls (a step up onto a ramp's side is not a launch)
-    const gvy = Math.max(-40, Math.min(r.v * 0.75, (gy - prevY) / dt));
+    // how fast the ground under us rises or falls as we go down the course, measured where we are across it now: a
+    // step up onto a ramp's side (clipping it at the last moment) is not climbing its face, so it can never launch
+    // you higher than riding it dead on
+    const gvy = Math.max(-40, Math.min(r.v * 0.75, (gy - T.groundY(sPrev, r.x)) / dt));
     // the ground falls away faster than gravity can follow (a ramp lip, a crest): we fly
     const follow = prevY + r.vy * dt - 0.5 * G_AIR * dt * dt;
     // only a ramp's lip (or the jump button) puts you in the air; anywhere else you stay on the snow, over crests too
@@ -656,6 +694,37 @@ export class Sim {
     // rails: ride onto one's low start, or hop on if you jump next to one
     if (T.rails.length) this.tryRail(r, true, inp.jump);
     void w;
+  }
+
+  /** no hands on the turn (during an Uber): any spin or flip carries on to the next clean landing angle and stops */
+  private squareUp(r: RState, dt: number): void {
+    r.spinHeld = r.flipHeld = false;
+    const rates = airRates(r);
+    const settle = (a: number, v: number, unit: number, slow: number): [number, number] => {
+      const off = a - Math.round(a / unit) * unit;
+      if (Math.abs(off) < 1e-4 && v === 0) return [Math.round(a / unit) * unit, 0];
+      // keep going the way it was turning (or, if it had stopped short, the shorter way round)
+      const dir = v !== 0 ? Math.sign(v) : -Math.sign(off);
+      const target = dir > 0 ? Math.ceil(a / unit - 1e-4) * unit : Math.floor(a / unit + 1e-4) * unit;
+      const speed = Math.max(Math.abs(v), slow);
+      const next = a + dir * speed * dt;
+      if ((dir > 0 && next >= target) || (dir < 0 && next <= target)) return [target, 0];
+      return [next, dir * speed];
+    };
+    [r.spin, r.spinV] = settle(r.spin, r.spinV, Math.PI, rates.spin * 0.5);
+    [r.flip, r.flipV] = settle(r.flip, r.flipV, 2 * Math.PI, rates.flip * 0.5);
+    // a flick still turning plays out too
+    const fr = 11 * dt;
+    if (r.flickSpin) {
+      const d = Math.sign(r.flickSpin) * Math.min(Math.abs(r.flickSpin), fr);
+      r.spin += d;
+      r.flickSpin -= d;
+    }
+    if (r.flickFlip) {
+      const d = Math.sign(r.flickFlip) * Math.min(Math.abs(r.flickFlip), fr);
+      r.flip += d;
+      r.flickFlip -= d;
+    }
   }
 
   /** a chambered jump (off the snow or a rail): wound up with the stick while crouched, it leaves already turning */
@@ -750,6 +819,9 @@ export class Sim {
     }
     if (r.uber >= 0) {
       r.uberT += dt * uberRate(st);
+      // a spin or flip still turning when the Uber started finishes itself to the next clean landing, like any trick
+      // you let go of (the stick does not turn you during an Uber)
+      this.squareUp(r, dt);
     } else {
       // how fast: the rider's tricks stat, and whether the jump was chambered
       const rates = airRates(r);
@@ -863,6 +935,7 @@ export class Sim {
   }
 
   private tryRail(r: RState, fromGround: boolean, jumping = false): void {
+    if (r.noRail > 0) return;
     const T = this.track;
     for (let i = 0; i < T.rails.length; i++) {
       const rl = T.rails[i];
@@ -891,6 +964,9 @@ export class Sim {
         r.grind = i;
         r.grindT = 0;
         r.grounded = false;
+        // you come onto it a little off balance (the way the rail's wobble first pushes you, or the side you came from)
+        r.bal = Math.max(-0.4, Math.min(0.4, (r.x - rx) * 0.25 + (Math.sin(i * 1.3 + r.idx * 1.9) >= 0 ? 0.15 : -0.15)));
+        r.balV = 0;
         // still crouched (wound up) from the snow: you stay crouched on the rail until you let go, and pop off with it.
         // Coming down on a rail from the air there is no crouch (landing took it).
         r.jumpWas = true;
@@ -925,8 +1001,24 @@ export class Sim {
       r.charge = Math.min(1, r.charge + dt * 2);
       r.chSpin += (inp.steer - r.chSpin) * Math.min(1, dt * 7);
       r.chFlip += (inp.up - r.chFlip) * Math.min(1, dt * 7);
-      r.lean += (inp.steer * 0.6 - r.lean) * Math.min(1, dt * 7);
-    } else r.lean = Math.sin(this.t * 9) * 0.25 + inp.steer * 0.5;
+    }
+    // balance: you keep tipping one way or the other (a wobble, and the further over the faster you go), more so the
+    // longer you grind; steer against it to stay up. Stability makes it easier; crouched to jump off you are steadier
+    // (and the stick is winding your trick, not balancing).
+    const g = r.grindT;
+    const steady = crouching ? 0.4 : 1;
+    const tip = (7.0 - STAT(r.stats, 'stability') * 0.45) * (1 + Math.min(1, g / 6) * 0.5) * steady;
+    // the wobble starts out pushing the way you came on tipping, and changes its mind every second or so
+    const ph = r.grind * 1.3 + r.idx * 1.9;
+    const wobble = (Math.cos(g * 2.3) * Math.sign(Math.sin(ph) || 1) * 1.1 + Math.sin(g * 5.3 + ph) * 0.55) * steady;
+    r.balV += (r.bal * tip + wobble + (crouching ? 0 : inp.steer * 6.5)) * dt;
+    r.balV *= Math.exp(-0.9 * dt);
+    r.bal += r.balV * dt;
+    r.lean = r.bal * 0.9 + Math.sin(this.t * 9) * 0.06;
+    if (Math.abs(r.bal) >= 1) {
+      this.slipOff(r);
+      return;
+    }
     let released = !inp.jump && r.jumpWas && r.charge > 0;
     // a quick press that hopped you onto the rail, let go straight away and not wound: you stay on and grind
     if (released && r.grindT < 0.25 && Math.max(Math.abs(r.chSpin), Math.abs(r.chFlip)) < 0.5) {
@@ -941,6 +1033,7 @@ export class Sim {
       const book = ['r-grind'];
       if (r.grindT >= 3) book.push('r-long');
       const charged = r.charge;
+      if (!this.proxying) r.tally.grind = Math.max(r.tally.grind, r.grindT);
       r.charge = 0;
       r.grind = -1;
       r.grounded = false;
@@ -966,6 +1059,28 @@ export class Sim {
     }
   }
 
+  /** lost your balance on a rail: you slip off its side, lose that grind and your trick chain, and stumble */
+  private slipOff(r: RState): void {
+    const side = Math.sign(r.bal) || 1;
+    r.grind = -1;
+    r.grounded = false;
+    r.charge = 0;
+    r.chSpin = r.chFlip = 0;
+    this.takeOff(r);
+    r.fromRail = false;
+    r.x += side * 0.9;
+    // falling away from it, and not caught by it again on the way down
+    r.head += side * 0.3;
+    r.noRail = 0.8;
+    r.vy = 1.5;
+    r.v *= 0.85;
+    r.chain = 0;
+    r.stumble = 0.9;
+    r.bal = r.balV = 0;
+    if (!this.proxying) r.tally.slips++;
+    this.emit({ t: 'slip', r: r.idx });
+  }
+
   private land(r: RState, gy: number, onRail = false): void {
     const st = r.stats;
     const tol = 0.5 + STAT(st, 'stability') * 0.045;
@@ -985,9 +1100,11 @@ export class Sim {
     const hard = Math.min(1, Math.max(0, -r.vy / 22));
     r.vy = 0;
     if (bad && r.airT > 0.15) {
+      if (!this.proxying) r.tally.wipeouts++;
       this.wipeout(r);
       return;
     }
+    if (!this.proxying && !onRail) r.tally.air = Math.max(r.tally.air, r.airT);
     // the tricks of this jump
     const parts: string[] = [];
     const book: string[] = [];
@@ -1057,6 +1174,15 @@ export class Sim {
     if (r.xtreme) r.xtremeT = XTREME_HOLD;
     r.boost = Math.min(1, r.boost + pts * 0.00011 * (0.6 + r.stats.boost * 0.07));
     this.addLetterPts(r, pts);
+    if (!this.proxying) {
+      const T = r.tally;
+      T.tricks++;
+      if (uber) T.ubers++;
+      if (pts > T.bestPts) {
+        T.bestPts = pts;
+        T.best = name;
+      }
+    }
     this.emit({ t: 'trick', r: r.idx, name, pts, uber, chain, book });
   }
 
@@ -1205,6 +1331,7 @@ export class Sim {
       for (const o of this.riders) if (o !== r && o.s > r.s) this.blizzard(o);
     }
     r.ammo--;
+    r.tally.items++;
     if (r.ammo <= 0) r.item = null;
     if (fire.proj) for (const p of fire.proj) this.projs.push(p);
     this.emit(fire);
@@ -1340,7 +1467,7 @@ export class Sim {
             if (!o.local || o.finished || o.idx === p.owner) continue;
             if (Math.abs(o.s - p.s) < p.r && Math.abs(o.x - p.x) < p.r) {
               const blocked = o.shield > 0;
-              this.applyHit(o, 'comet', null);
+              this.applyHit(o, 'comet', this.riders[p.owner] ?? null);
               this.onHit?.({ t: 'hit', r: o.idx, by: 'comet', blocked }, -1);
             }
           }
@@ -1370,7 +1497,7 @@ export class Sim {
         if (p.kind === 'yeti') {
           if (o.idx === p.target && p.ttl <= 0.05) {
           if (o.rampage > 0) continue;
-            this.applyHit(o, 'yeti', null);
+            this.applyHit(o, 'yeti', this.riders[p.owner] ?? null);
             p.ttl = 0;
             this.onHit?.({ t: 'hit', r: o.idx, by: 'yeti', blocked: false }, p.id);
           }
@@ -1387,7 +1514,7 @@ export class Sim {
         if (ds < reach && dx < side && Math.abs(o.y + 1 - p.y) < p.r + 1.6) {
           const blocked = o.shield > 0;
           const by: ItemKind = p.kind === 'penguin' ? 'penguins' : (p.kind as ItemKind);
-          this.applyHit(o, by, null);
+          this.applyHit(o, by, this.riders[p.owner] ?? null);
           if (p.kind !== 'avalanche') p.ttl = 0;
           this.onHit?.({ t: 'hit', r: o.idx, by, blocked }, p.kind !== 'avalanche' ? p.id : -1);
         }
@@ -1410,6 +1537,12 @@ export class Sim {
       return;
     }
     const stab = o.stats.stability;
+    const bounced = by === 'shove' && stab >= 9 && !!from && from.stats.stability < 9;
+    if (by === 'hazard') o.tally.wipeouts++;
+    else if (!bounced) {
+      o.tally.downed++;
+      if (from && from !== o) o.tally.by[from.idx] = (o.tally.by[from.idx] ?? 0) + 1;
+    }
     if (by === 'shove') {
       if (stab >= 9 && from && from.stats.stability < 9) {
         from.stumble = 0.8;

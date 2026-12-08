@@ -7,7 +7,7 @@ import type { Socket } from 'socket.io-client';
 import type { EventKind } from '../data/courses';
 import type { Looks } from '../data/cosmetics';
 import type { Stats } from '../data/riders';
-import type { Entrant, RState, Sim, SimEvent } from '../game/sim';
+import type { Entrant, RState, Sim, SimEvent, Tally } from '../game/sim';
 import { getToken, serverBase } from './api';
 import { applyState, HostClock, packState, SEND_HZ } from './sync';
 
@@ -55,7 +55,8 @@ type Msg =
   | { k: 'fire'; e: SimEvent & { t: 'fire' } }
   | { k: 'hit'; projId: number; r: number; by: string; blocked: boolean }
   | { k: 'smack'; r: number; by: string; from: number; to?: { s: number; x: number; y: number } }
-  | { k: 'end'; results: Result[] }
+  | { k: 'end'; results: Result[]; tallies?: Tally[] }
+  | { k: 'tally'; r: number; t: Tally }
   | { k: 'lobby' }
   | { k: 'looks'; looks?: Looks; up?: Partial<Stats> };
 
@@ -79,6 +80,9 @@ export class Online {
   myUp: Partial<Stats> | undefined;
   private upBy = new Map<string, Partial<Stats>>();
   private sendT = 0;
+  /** each game sends the run stats of the riders it owns now and then (they are shown at the end) */
+  private tallyT = 0;
+  private finSent = new Set<number>();
   private endSent = false;
   private firstFinish = 0;
   onUpdate: () => void = () => {};
@@ -192,6 +196,8 @@ export class Online {
     this.sim = sim;
     this.me = myUserId;
     this.clock.reset();
+    this.finSent.clear();
+    this.tallyT = 0;
     this.pingT = 0;
     this.pings = 0;
     sim.onFire = (e) => {
@@ -230,6 +236,14 @@ export class Online {
         this.socket.emit('guest:msg', { k: 'ping', t: sim.t });
       }
     }
+    this.tallyT -= dt;
+    // and straight away when one of them finishes, so the results have the final numbers
+    const fin = sim.riders.some((r) => r.local && r.finished && !this.finSent.has(r.idx));
+    if (fin) for (const r of sim.riders) if (r.local && r.finished) this.finSent.add(r.idx);
+    if (this.tallyT <= 0 || fin) {
+      this.tallyT = 1;
+      this.sendTallies();
+    }
     this.sendT -= dt;
     if (this.sendT > 0) return;
     this.sendT = 1 / SEND_HZ;
@@ -240,6 +254,22 @@ export class Online {
       this.socket.emit('host:msg', { k: 'snap', rs });
       this.checkEnd();
     } else for (const d of rs) this.socket.emit('guest:msg', { k: 'st', d });
+  }
+
+  private sendTallies(): void {
+    const sim = this.sim;
+    if (!sim || !this.socket) return;
+    for (const r of sim.riders) {
+      if (!r.local) continue;
+      const m: Msg = { k: 'tally', r: r.idx, t: r.tally };
+      if (this.host) this.socket.emit('host:msg', m);
+      else this.socket.emit('guest:msg', m);
+    }
+  }
+  /** someone else's rider's run stats */
+  private takeTally(i: number, t: Tally | undefined): void {
+    const r = this.sim?.riders[i];
+    if (r && !r.local && t) r.tally = t;
   }
 
   private checkEnd(): void {
@@ -253,7 +283,8 @@ export class Online {
       sim.settle();
       const results: Result[] = sim.riders.map((r) => ({ idx: r.idx, place: r.place, time: r.finishT, score: r.score }));
       this.endSent = true;
-      this.socket!.emit('host:msg', { k: 'end', results });
+      // everyone's run stats as the host has them, for the results screens
+      this.socket!.emit('host:msg', { k: 'end', results, tallies: sim.riders.map((r) => r.tally) });
       this.onEnd(results);
     }
   }
@@ -284,7 +315,10 @@ export class Online {
       this.hit(m);
     } else if (m.k === 'smack' && this.sim) {
       this.smack(m);
+    } else if (m.k === 'tally') {
+      this.takeTally(m.r, m.t);
     } else if (m.k === 'end') {
+      m.tallies?.forEach((t, i) => this.takeTally(i, t));
       this.onEnd(m.results);
     } else if (m.k === 'lobby') {
       this.sim = null;
@@ -301,6 +335,11 @@ export class Online {
     }
     if (m.k === 'ping') {
       this.socket?.emit('host:msg', { k: 'pong', t: m.t, h: this.sim?.t ?? 0, to: _from });
+      return;
+    }
+    if (m.k === 'tally') {
+      this.takeTally(m.r, m.t);
+      this.socket?.emit('host:msg', m);
       return;
     }
     if (m.k === 'st' && this.sim) {

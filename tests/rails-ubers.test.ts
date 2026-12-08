@@ -3,14 +3,20 @@
 import { describe, expect, it } from 'vitest';
 import { COURSES } from '../src/data/courses';
 import { RIDERS, UBER_BITS } from '../src/data/riders';
-import { Sim, noInput, type Input } from '../src/game/sim';
+import { Sim, noInput, type Input, type RState } from '../src/game/sim';
+
+const balanceSteer = (r: RState) => Math.max(-1, Math.min(1, -(r.bal * 2.5 + r.balV * 0.9)));
 
 function one(rider = 'mach') {
   const sim = new Sim(COURSES[0], 'race', false, [{ riderId: rider, name: 'R', outfit: 0, gear: rider === 'mach' ? 's-rent' : 'b-plank', local: true, human: true, bot: false }], 1);
   sim.countdown = 0;
   const r = sim.riders[0];
+  // on a rail, unless the test steers, keep your balance (steer against the tip)
   const step = (inp: Partial<Input>, n = 1) => {
-    for (let i = 0; i < n; i++) sim.step(1 / 60, new Map([[0, { ...noInput(), ...inp }]]));
+    for (let i = 0; i < n; i++) {
+      const bal = r.grind >= 0 && inp.steer === undefined ? { steer: balanceSteer(r) } : {};
+      sim.step(1 / 60, new Map([[0, { ...noInput(), ...bal, ...inp }]]));
+    }
   };
   return { sim, r, step };
 }
@@ -198,5 +204,75 @@ describe('Ubers land', () => {
         expect(res.fired, 'slot ' + slot).toBe(true);
         expect(res.crashed, 'slot ' + slot).toBe(false);
       }
+    });
+});
+
+describe('balance on rails', () => {
+  const longRail = () => {
+    const o = one();
+    const T = o.sim.track;
+    const rl = T.rails.filter((x) => !x.sky).sort((a, b) => b.s1 - b.s0 - (a.s1 - a.s0))[0];
+    o.r.s = rl.s0 + 1;
+    o.r.x = T.railX(rl, o.r.s);
+    o.r.y = T.groundY(o.r.s, o.r.x);
+    o.r.v = 14;
+    o.step({}, 2);
+    expect(o.r.grind).toBeGreaterThanOrEqual(0);
+    return o;
+  };
+  it('let go of the stick and you tip over and slip off, without a wipeout', () => {
+    const { r, step, sim } = longRail();
+    let slipped = false;
+    for (let i = 0; i < 60 * 8 && r.grind >= 0; i++) {
+      step({ steer: 0 });
+      slipped ||= sim.events.some((e) => e.t === 'slip');
+      sim.events.length = 0;
+    }
+    expect(slipped).toBe(true);
+    expect(r.grind).toBe(-1);
+    for (let i = 0; i < 120 && !r.grounded; i++) step({ steer: 0 });
+    expect(r.crash).toBe(0);
+    // one fall, not caught by the same rail again on the way down
+    expect(r.tally.slips).toBe(1);
+    expect(r.grounded).toBe(true);
+  });
+  it('steer against the tip and you ride the whole rail', () => {
+    const { r, step, sim } = longRail();
+    let slipped = false;
+    for (let i = 0; i < 60 * 12 && r.grind >= 0; i++) {
+      step({});
+      slipped ||= sim.events.some((e) => e.t === 'slip');
+      sim.events.length = 0;
+    }
+    expect(slipped).toBe(false);
+  });
+});
+
+describe('Ubers square up a turn already going', () => {
+  for (const [name, setup] of [
+    ['mid-spin', (r: RState) => ((r.spin = 1.1), (r.spinV = 4))],
+    ['mid-flip', (r: RState) => ((r.flip = 2.4), (r.flipV = -3))],
+    ['a spin stopped short', (r: RState) => ((r.spin = 2.0), (r.spinV = 0))],
+  ] as const)
+    it(`started ${name}, it still lands clean`, () => {
+      const { r, step } = one('roxy');
+      step({}, 10);
+      r.grounded = false;
+      r.y += 40;
+      r.vy = 0;
+      r.xtreme = true;
+      r.xtremeT = 15;
+      setup(r);
+      r.spinHeld = r.flipHeld = true;
+      step({ boost: true, grabs: UBER_BITS[3] }, 10);
+      expect(r.uber).toBe(3);
+      let crashed = false;
+      for (let i = 0; i < 600 && !r.grounded; i++) {
+        // turning the stick all through it changes nothing
+        step({ steer: 1 });
+        crashed ||= r.crash > 0;
+      }
+      expect(crashed || r.crash > 0).toBe(false);
+      expect(Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI)).toBeLessThan(0.01);
     });
 });
