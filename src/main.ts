@@ -11,7 +11,7 @@ import { padNav } from './ui/padnav';
 import { account, forgot, onAccount, resetPassword, restore, signIn, signOut } from './net/api';
 import { interpolateRemote, Online, type Result, type StartMsg } from './net/online';
 import { View } from './render/view';
-import { bookPct, courseUnlocked, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades } from './save';
+import { bookPct, courseUnlocked, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats } from './save';
 import { fmtTime, Hud } from './ui/hud';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -150,7 +150,7 @@ function pickRider(next: (id: string) => void, heading: string, back: () => void
       <p style="font-size:14px">${esc(r.bio)}</p>
       ${STAT_KEYS.map((k) => {
         const base = r.stats[k];
-        const plus = ((g?.bonus[k] ?? 0) as number) + (upgrades(sel)[k] ?? 0);
+        const plus = Math.round((((g?.bonus[k] ?? 0) as number) + (upgradeStats(sel)[k] ?? 0)) * 10) / 10;
         return `<div class="stat"><span>${STAT_NAMES[k]}</span><div class="bar"><b style="width:${Math.min(100, ((base + plus) / 12) * 100)}%"></b><i style="width:${(base / 12) * 100}%"></i></div><span>${base}${plus ? `<span style="color:var(--yellow)">+${plus}</span>` : ''}</span></div>`;
       }).join('')}
       <div class="hint" style="margin-top:6px">${esc(g?.name ?? '')} · ${esc(r.outfits[lo.outfit].name)} outfit · Trick Book ${bookPct(sel)}%</div>`;
@@ -204,17 +204,24 @@ function locker(riderId: string, back: () => void): void {
     }).join('');
     const pts = upgradePoints(riderId);
     const up = upgrades(riderId);
-    d.querySelector('#ups')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Upgrades: <span style="color:var(--yellow)">${pts.left}</span> point${pts.left === 1 ? '' : 's'} to spend</h3><span class="hint">Medals with ${esc(r.name.split(' ')[0])} earn points: bronze 1, silver 2, gold 3 (${pts.earned}/18)</span></div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">${STAT_KEYS.map((k) => `<div class="seat"><span class="who">${STAT_NAMES[k]} ${r.stats[k]}${up[k] ? `<span style="color:var(--yellow)"> +${up[k]}</span>` : ''}</span><button class="smallbtn" data-up="${k}" ${pts.left > 0 && (up[k] ?? 0) < MAX_PER_STAT && r.stats[k] + (up[k] ?? 0) < 12 ? '' : 'disabled'}>+</button></div>`).join('')}</div>
-      ${pts.spent ? '<button class="smallbtn alt" data-reset style="margin-top:6px">Take the points back</button>' : ''}`;
-    on(d, '[data-up]', (el) => {
-      const k = el.dataset.up as keyof typeof STAT_NAMES;
+    const gb = gearById(lo.gear)?.bonus ?? {};
+    d.querySelector('#ups')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Upgrades: <span style="color:var(--yellow)">${pts.left}</span> point${pts.left === 1 ? '' : 's'} to spend</h3><span class="hint">Each event with ${esc(r.name.split(' ')[0])}: bronze 3 points, silver 3 more, gold the last 4 (${pts.earned}/60 earned)</span></div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">${STAT_KEYS.map((k) => {
+        const p = up[k] ?? 0;
+        const total = Math.min(12, r.stats[k] + ((gb[k] ?? 0) as number) + p * POINT_VALUE);
+        return `<div class="seat" style="flex-wrap:wrap"><span class="who">${STAT_NAMES[k]} ${total.toFixed(1)}${p ? `<span style="color:var(--yellow)"> (+${(p * POINT_VALUE).toFixed(1)})</span>` : ''}</span><button class="smallbtn alt" data-down="${k}" ${p > 0 ? '' : 'disabled'}>−</button><button class="smallbtn" data-up="${k}" ${pts.left > 0 && p < MAX_PER_STAT && total < 12 ? '' : 'disabled'}>+</button>
+          <div class="bar" style="flex-basis:100%;height:8px;margin-top:4px"><b style="width:${(total / 12) * 100}%"></b><i style="width:${(r.stats[k] / 12) * 100}%"></i></div></div>`;
+      }).join('')}</div>
+      ${pts.spent ? '<button class="smallbtn alt" data-reset style="margin-top:6px">Take all the points back</button>' : ''}`;
+    const spend = (k: keyof typeof STAT_NAMES, n: number) => {
       const cur = upgrades(riderId);
-      cur[k] = (cur[k] ?? 0) + 1;
+      cur[k] = Math.max(0, (cur[k] ?? 0) + n);
       profile.upgrades[riderId] = cur;
       save();
       draw();
-    });
+    };
+    on(d, '[data-up]', (el) => spend(el.dataset.up as keyof typeof STAT_NAMES, 1));
+    on(d, '[data-down]', (el) => spend(el.dataset.down as keyof typeof STAT_NAMES, -1));
     on(d, '[data-reset]', () => {
       profile.upgrades[riderId] = {};
       save();
@@ -336,7 +343,7 @@ function howTo(): void {
       <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Ubers take time, so save them for big air. Wipe out and you lose XTREME.<br><br>
       <b class="x">Items</b><br>Smash the ? boxes: ❄️ snowballs, 🧊 ice patch, ⛄ avalanche, 🦍 yeti (jumps the leader), 🚀 rocket, 🫧 bubble shield, 🌨️ blizzard. The further back you are, the better your luck.<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y shove · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
-      <b class="x">Medals and upgrades</b><br>Golds unlock riders, courses, boards and skis. Every medal a rider wins also gives them upgrade points (bronze 1, silver 2, gold 3) to spend on their stats in the Locker. Starters get little air and slow spins; upgrades and better gear fix that. Each rider's outfits unlock with their own golds and their Trick Book.
+      <b class="x">Medals and upgrades</b><br>Golds unlock riders, courses, boards and skis. Medals also earn that rider upgrade points for their stats, spent in the Locker: on each event bronze gives 3, silver 3 more and gold the last 4 (a straight gold gives all 10). Starters get little air and slow spins; upgrades and better gear fix that. Each rider's outfits unlock with their own golds and their Trick Book.
     </div>`);
   on(d, '[data-back]', title);
 }
@@ -603,7 +610,7 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
   const skill = Math.min(0.95, 0.38 + totalGolds() * 0.02 + ci * 0.1 + (event === 'race' ? 0 : -0.1));
   const nBots = kind === 'career' ? (event === 'race' ? 5 : 3) : quick.bots;
   const items = kind === 'career' ? event === 'race' : quick.items;
-  const me: Entrant = { riderId, name: riderById(riderId).name, outfit: lo.outfit, gear: lo.gear, local: true, human: true, bot: false, up: upgrades(riderId) };
+  const me: Entrant = { riderId, name: riderById(riderId).name, outfit: lo.outfit, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId) };
   const bots = botsFor([riderId], nBots, skill);
   // you start in the middle of the pack
   const entrants = [...bots];
@@ -614,7 +621,7 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
 
 function startOnline(m: StartMsg): void {
   const myId = account.user!.id;
-  const entrants = m.entrants.map((e) => ({ ...e, local: e.bot ? online.host : e.owner === myId, up: e.owner === myId ? upgrades(e.riderId) : undefined }));
+  const entrants = m.entrants.map((e) => ({ ...e, local: e.bot ? online.host : e.owner === myId, up: e.owner === myId ? upgradeStats(e.riderId) : undefined }));
   const sim = new Sim(courseById(m.cfg.course), m.cfg.event, m.cfg.items, entrants, m.seed);
   online.attach(sim, myId);
   online.onEvent = (e) => handleEvent(e);
@@ -783,6 +790,7 @@ function finishSingle(): void {
   const before = { golds: totalGolds(), riderG: riderGolds(R.riderId), pct: bookPct(R.riderId) };
   void before;
   const was = snapshotUnlocks(R.riderId);
+  const ptsBefore = upgradePoints(R.riderId).earned;
   let newBest = false;
   if (R.kind === 'career') {
     const m = (profile.medals[R.riderId] ??= {});
@@ -803,6 +811,8 @@ function finishSingle(): void {
   save();
   const now = snapshotUnlocks(R.riderId);
   for (const k of now) if (!was.includes(k)) unlocks.push(k);
+  const gained = upgradePoints(R.riderId).earned - ptsBefore;
+  if (gained > 0) unlocks.unshift(`+${gained} upgrade points for ${me.rider.name.split(' ')[0]}: spend them in the Locker`);
   const rows = [...sim.riders].sort((a, b) => a.place - b.place);
   const d = screen(`<div class="panel results">
     <div class="title">${R.event === 'race' ? 'Race' : 'Showoff'} <em>results</em></div>

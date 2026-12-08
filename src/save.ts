@@ -107,17 +107,25 @@ export function loadout(riderId: string): { gear: string; outfit: number } {
   const outfit = g && r.outfits[g.outfit] && outfitUnlocked(riderId, r.outfits[g.outfit]) ? g.outfit : 0;
   return { gear, outfit };
 }
-/** upgrade points: every medal a rider holds is worth its colour (bronze 1, silver 2, gold 3), up to 18 */
-export const MAX_PER_STAT = 3;
+/**
+ * Upgrade points, earned per event with each rider: bronze 3, silver 3 more, gold the last 4, so every event is worth
+ * 10 and a straight gold pays all 10 at once (6 events: up to 60). Each point is a small step on one of that rider's
+ * stats (0.2, so a gold's 10 points are worth +2), at most 15 points (+3) in any one stat.
+ */
+export const MEDAL_POINTS = [0, 3, 6, 10];
+export const POINT_VALUE = 0.2;
+export const MAX_PER_STAT = 15;
 export function upgradePoints(riderId: string): { earned: number; spent: number; left: number } {
-  const earned = Object.values(profile.medals[riderId] ?? {}).reduce((a, b) => a + b, 0);
-  const spent = Object.values(profile.upgrades[riderId] ?? {}).reduce((a, b) => a + (b ?? 0), 0);
+  const earned = Object.values(profile.medals[riderId] ?? {}).reduce((a, m) => a + (MEDAL_POINTS[m] ?? 0), 0);
+  const spent = Object.values(upgrades(riderId)).reduce((a, b) => a + (b ?? 0), 0);
   return { earned, spent, left: Math.max(0, earned - spent) };
 }
+/** the points a rider has put into each stat (never more than they have earned) */
 export function upgrades(riderId: string): Partial<Stats> {
-  // never more spent than earned (an older or merged save could disagree)
-  const up = { ...(profile.upgrades[riderId] ?? {}) };
-  let over = Object.values(up).reduce((a, b) => a + (b ?? 0), 0) - upgradePoints(riderId).earned;
+  const up: Partial<Stats> = {};
+  for (const k of STAT_KEYS) up[k] = Math.max(0, Math.min(MAX_PER_STAT, Math.round(profile.upgrades[riderId]?.[k] ?? 0)));
+  const earned = Object.values(profile.medals[riderId] ?? {}).reduce((a, m) => a + (MEDAL_POINTS[m] ?? 0), 0);
+  let over = Object.values(up).reduce((a, b) => a + (b ?? 0), 0) - earned;
   for (const k of [...STAT_KEYS].reverse()) {
     while (over > 0 && (up[k] ?? 0) > 0) {
       up[k] = (up[k] ?? 0) - 1;
@@ -125,6 +133,12 @@ export function upgrades(riderId: string): Partial<Stats> {
     }
   }
   return up;
+}
+/** what those points add to the rider's stats */
+export function upgradeStats(riderId: string): Partial<Stats> {
+  const out: Partial<Stats> = {};
+  for (const [k, v] of Object.entries(upgrades(riderId))) if (v) out[k as keyof Stats] = v * POINT_VALUE;
+  return out;
 }
 export function allRiders() {
   return RIDERS;
