@@ -3,12 +3,12 @@ import * as THREE from 'three';
 import { audioInit, playMusic, quietRide, rideSound, say, setVolumes, settings, sfx } from './audio';
 import { COURSES, courseById, type EventKind } from './data/courses';
 import { gearById, gearFor, GEAR } from './data/gear';
-import { RIDERS, riderById, STAT_KEYS, STAT_NAMES } from './data/riders';
+import { RIDERS, riderById, STAT_KEYS, STAT_NAMES, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
 import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, SLOT_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
 import { avalancheLook, beastLook, cometLook, mineLook, paradeLook, snowballLook } from './render/cosmetics';
 import { botInput } from './game/bot';
-import { ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
+import { carnageTime, ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
 import { endFrame, onDevice, PAD, padPressed, pollPad, readInput, rumble, touch, usingPad, wasPressed } from './input';
 import { padNav } from './ui/padnav';
 import { account, forgot, Friends, onAccount, resetPassword, restore, signIn, signOut, type Friend, type FriendsView } from './net/api';
@@ -16,6 +16,7 @@ import { Online, type Result, type StartMsg } from './net/online';
 import { raceEntrants } from './net/entrants';
 import { runStatsHtml } from './ui/runStats';
 import { Tutorial } from './ui/tutorial';
+import { playCarnage, type CarnageRow } from './ui/carnage';
 import { smoothProxies } from './net/sync';
 import { View } from './render/view';
 import { bookPct, courseUnlocked, renameRider, riderName, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor } from './save';
@@ -246,7 +247,7 @@ function locker(riderId: string, back: () => void): void {
     const pts = upgradePoints(riderId);
     const up = upgrades(riderId);
     const gb = gearById(lo.gear)?.bonus ?? {};
-    d.querySelector('#ups')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Upgrades: <span style="color:var(--yellow)">${pts.left}</span> point${pts.left === 1 ? '' : 's'} to spend</h3><span class="hint">Each event with ${esc(riderName(riderId).split(' ')[0])}: bronze 3 points, silver 3 more, gold the last 4 (${pts.earned}/60 earned)</span></div>
+    d.querySelector('#ups')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Upgrades: <span style="color:var(--yellow)">${pts.left}</span> point${pts.left === 1 ? '' : 's'} to spend</h3><span class="hint">Each event with ${esc(riderName(riderId).split(' ')[0])}: bronze 3 points, silver 3 more, gold the last 4 (${pts.earned} earned so far)</span></div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">${STAT_KEYS.map((k) => {
         const p = up[k] ?? 0;
         const total = Math.min(12, r.stats[k] + ((gb[k] ?? 0) as number) + p * POINT_VALUE);
@@ -432,11 +433,11 @@ function circuit(riderId: string): void {
       const ev = (e: EventKind) => {
         const m = profile.medals[riderId]?.[`${c.id}:${e}`] ?? 0;
         const best = profile.best[`${riderId}:${c.id}:${e}`];
-        const bestTxt = best === undefined ? '' : e === 'race' ? fmtTime(best) : best.toLocaleString();
+        const bestTxt = best === undefined ? '' : e === 'showoff' ? best.toLocaleString() : fmtTime(best);
         const goal = e === 'showoff' ? `<div class="hint" style="font-size:11px">🥉${(c.showoff[0] / 1000).toFixed(0)}k 🥈${(c.showoff[1] / 1000).toFixed(0)}k 🥇${(c.showoff[2] / 1000).toFixed(0)}k</div>` : '';
-        return `<div class="ev"><span class="medal m${m}">${m ? '★' : '·'}</span><div style="flex:1"><b class="x">${e === 'race' ? 'Race' : 'Showoff'}</b>${bestTxt ? `<div class="hint" style="font-size:12px">Best ${bestTxt}</div>` : ''}${goal}</div><button class="smallbtn" data-c="${c.id}" data-e="${e}" ${open ? '' : 'disabled'} ${c.id === COURSES[0].id && e === 'race' ? 'data-pad-start' : ''}>${open ? 'Go' : '🔒'}</button></div>`;
+        return `<div class="ev"><span class="medal m${m}">${m ? '★' : '·'}</span><div style="flex:1"><b class="x">${EVENT_NAME[e]}</b>${e === 'carnage' ? '<div class="hint" style="font-size:11px">Items on · 10,000 pts = 1s off</div>' : ''}${bestTxt ? `<div class="hint" style="font-size:12px">Best ${bestTxt}</div>` : ''}${goal}</div><button class="smallbtn" data-c="${c.id}" data-e="${e}" ${open ? '' : 'disabled'} ${c.id === COURSES[0].id && e === 'race' ? 'data-pad-start' : ''}>${open ? 'Go' : '🔒'}</button></div>`;
       };
-      return `<div class="course"><div class="hd" style="background:linear-gradient(160deg, ${hex(c.theme.skyTop)}, ${hex(c.theme.skyBottom)})"><div class="nm">${esc(c.name)}</div><div class="tg">${open ? esc(c.tagline) : `🔒 Opens at ${c.unlock} gold medals`}</div></div>${ev('race')}${ev('showoff')}</div>`;
+      return `<div class="course"><div class="hd" style="background:linear-gradient(160deg, ${hex(c.theme.skyTop)}, ${hex(c.theme.skyBottom)})"><div class="nm">${esc(c.name)}</div><div class="tg">${open ? esc(c.tagline) : `🔒 Opens at ${c.unlock} gold medals`}</div></div>${ev('race')}${ev('showoff')}${ev('carnage')}</div>`;
     }).join('')}</div>
     <div class="row" style="margin-top:14px"><button class="btn ghost" data-lock><span>Locker</span></button><button class="btn ghost" data-book><span>Trick Book</span></button><button class="btn ghost" data-switch><span>Change rider</span></button></div>`);
   on(d, '[data-back]', title);
@@ -473,7 +474,7 @@ function quickPick(riderId: string): void {
     </div>`);
   const draw = () => {
     d.querySelector('#qc')!.innerHTML = COURSES.map((c) => `<button class="${quick.course === c.id ? 'on' : ''}" data-v="${c.id}" ${courseUnlocked(c.id) ? '' : 'disabled'}>${courseUnlocked(c.id) ? '' : '🔒 '}${esc(c.name)}</button>`).join('');
-    d.querySelector('#qe')!.innerHTML = (['race', 'showoff'] as EventKind[]).map((e) => `<button class="${quick.event === e ? 'on' : ''}" data-v="${e}">${e}</button>`).join('');
+    d.querySelector('#qe')!.innerHTML = (['race', 'showoff', 'carnage'] as EventKind[]).map((e) => `<button class="${quick.event === e ? 'on' : ''}" data-v="${e}">${e}</button>`).join('');
     d.querySelector('#qi')!.innerHTML = [true, false].map((v) => `<button class="${quick.items === v ? 'on' : ''}" data-v="${v}">${v ? 'On' : 'Off'}</button>`).join('');
     d.querySelector('#qb')!.innerHTML = [0, 1, 3, 5, 7].map((v) => `<button class="${quick.bots === v ? 'on' : ''}" data-v="${v}">${v}</button>`).join('');
     on(d.querySelector('#qc') as HTMLElement, 'button', (b) => ((quick.course = b.dataset.v!), draw()));
@@ -515,6 +516,7 @@ function howTo(): void {
       <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
       <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump off a rail just like off the snow: hold jump to crouch while you grind, wind up a spin or flip with the stick, and let go to pop off already turning that way. Ride off the end without jumping and you just drop down to the snow. Keep your balance while you grind: the meter shows which way you are tipping, so steer the other way to stay up (better Stability makes it easier). Tip too far and you slip off, losing that grind and your trick chain.<br><br>
       <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2. Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones. Hold the Uber's buttons to take it to 100%, and keep holding past that for more points; let go and it ends (let go before 75% and it plays on to 75% first, as a sketchy one). Let go before you land: still in an Uber at touchdown is a wipeout. Spins and flips keep going through it, and with enough air you can fit in another Uber once one ends. Wipe out and you lose XTREME.<br><br>
+      <b class="x">Three events on every course</b><br><b>Race</b>: first to the bottom wins (World Circuit races are clean: no items). <b>Showoff</b>: score as many trick points as you can before time runs out; the medal scores climb steeply on the later courses. <b>Carnage</b>: a race with every item where your tricks count too: every 10,000 points takes a second off your finishing time, so a big scorer who finishes second can still win.<br><br>
       <b class="x">Items</b><br>Smash the mystery gems. The further back you are, the wilder your luck: leaders get ❄️ snowballs, 🧊 ice patches, 🫧 bubbles and the 🎁 Decoy Gem (a fake gem dropped behind you); the middle gets 🧲 Snow Magnets, 🌙 Moon Boots, 🐧 Penguin Parades and 🚀 rockets; the back gets ⛄ avalanches, 🦍 yetis and 🌨️ blizzards on the leaders, and the ☄️ Frost Comet that arcs over everyone onto whoever is 1st. Only the very back can roll the 🦶 Yeti Rampage (become a giant yeti and flatten everyone at 150 km/h) or the 🌀 Snow Portal (swap places with a random rider ahead of you).<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y with the stick left or right shoves that way · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
       <b class="x">Stick flicks</b><br>In the air, flick the left stick quickly to add a fast quarter turn that way. If a clean landing is within a quarter turn, the flick snaps you onto it, so a slow flip or spin that won't quite make it can be saved with a flick the right way.<br><br>
@@ -825,7 +827,7 @@ function lobby(): void {
     const cfg = d.querySelector('#cfg')!;
     cfg.innerHTML = `<h3 class="x" style="margin:0">Event</h3>
       <label>Course</label><div class="toggle" data-k="course">${COURSES.map((x) => `<button class="${c.course === x.id ? 'on' : ''}" data-v="${x.id}">${esc(x.name)}</button>`).join('')}</div>
-      <label>Event</label><div class="toggle" data-k="event">${['race', 'showoff'].map((x) => `<button class="${c.event === x ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
+      <label>Event</label><div class="toggle" data-k="event">${['race', 'showoff', 'carnage'].map((x) => `<button class="${c.event === x ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
       <label>Items</label><div class="toggle" data-k="items">${['true', 'false'].map((x) => `<button class="${String(c.items) === x ? 'on' : ''}" data-v="${x}">${x === 'true' ? 'On' : 'Off'}</button>`).join('')}</div>
       <label>Bots</label><div class="toggle" data-k="bots">${[0, 1, 2, 3, 4].map((x) => `<button class="${c.bots === x ? 'on' : ''}" data-v="${x}">${x}</button>`).join('')}</div>
       <label>Upgrades &amp; gear</label><div class="toggle" data-k="base">${[['false', 'Earned'], ['true', 'Base']].map(([x, n]) => `<button class="${String(!!c.base) === x ? 'on' : ''}" data-v="${x}">${n}</button>`).join('')}</div>
@@ -926,25 +928,50 @@ function randomLooks(disc: 'board' | 'ski'): Looks {
   return { ride: pick('ride', 0.4), head: pick('head', 0.5), clothes: pick('clothes', 0.35), acc: pick('acc', 0.35), powers };
 }
 
-function botsFor(exclude: string[], n: number, skill: number): Entrant[] {
+/**
+ * The bots of a run: how well they ride (skill), and, as you get further (`prog` 0..1), the better boards and skis
+ * and the upgrade points they have spent, like yours: late on, beating them takes a built-up rider and good riding.
+ */
+function botsFor(exclude: string[], n: number, skill: number, prog = 0.3): Entrant[] {
   const pool = RIDERS.filter((r) => !exclude.includes(r.id)).sort(() => Math.random() - 0.5);
   const out: Entrant[] = [];
   for (let i = 0; i < n; i++) {
     const r = pool[i % pool.length];
-    const tier = Math.min(5, Math.floor(skill * 6));
-    out.push({ riderId: r.id, name: r.name, outfit: 0, gear: gearFor(r.discipline)[tier].id, local: true, human: false, bot: true, skill: Math.max(0.15, Math.min(1, skill + (Math.random() - 0.5) * 0.25)), looks: randomLooks(r.discipline) });
+    const tier = Math.min(5, Math.floor(Math.max(skill, prog) * 6));
+    out.push({ riderId: r.id, name: r.name, outfit: 0, gear: gearFor(r.discipline)[tier].id, local: true, human: false, bot: true, skill: Math.max(0.15, Math.min(1, skill + (Math.random() - 0.5) * 0.2)), up: botUpgrades(r.id, prog), looks: randomLooks(r.discipline) });
   }
+  return out;
+}
+
+/** a bot's spent upgrade points: up to 60 as you progress, a few at a time round its stats (best ones first) */
+function botUpgrades(riderId: string, prog: number): Partial<Stats> {
+  const r = riderById(riderId);
+  let pts = Math.round(Math.max(0, Math.min(1, prog)) * 60);
+  const order = [...STAT_KEYS].sort((a, b) => r.stats[b] - r.stats[a]);
+  const spent: Partial<Record<keyof Stats, number>> = {};
+  for (let k = 0; pts > 0 && k < 200; k++) {
+    const s = order[k % order.length];
+    if ((spent[s] ?? 0) >= MAX_PER_STAT) continue;
+    spent[s] = (spent[s] ?? 0) + 1;
+    pts--;
+  }
+  const out: Partial<Stats> = {};
+  for (const [k, v] of Object.entries(spent)) out[k as keyof Stats] = (v ?? 0) * POINT_VALUE;
   return out;
 }
 
 function startSingle(riderId: string, courseId: string, event: EventKind, kind: 'career' | 'quick'): void {
   const course = courseById(courseId);
   const lo = loadout(riderId);
-  const skill = Math.min(0.95, 0.38 + totalGolds() * 0.02 + course.tier * 0.1 + (event === 'race' ? 0 : -0.1));
-  const nBots = kind === 'career' ? (event === 'race' ? 5 : 3) : quick.bots;
-  const items = kind === 'career' ? event === 'race' : quick.items;
+  // the bots get better the further you get: harder courses, more golds
+  const golds = totalGolds();
+  const skill = Math.min(0.97, 0.45 + golds * 0.025 + course.tier * 0.13 + (event === 'showoff' ? -0.1 : 0));
+  const prog = Math.min(1, 0.12 + course.tier * 0.3 + golds * 0.03);
+  const nBots = kind === 'career' ? (event === 'showoff' ? 3 : 5) : quick.bots;
+  // World Circuit races are clean races; Carnage has every item
+  const items = kind === 'career' ? event === 'carnage' : quick.items;
   const me: Entrant = { riderId, name: riderName(riderId), outfit: 0, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId), looks: looksFor(riderId) };
-  const bots = botsFor([riderId], nBots, skill);
+  const bots = botsFor([riderId], nBots, skill, prog);
   // you start in the middle of the pack
   const entrants = [...bots];
   entrants.splice(Math.min(bots.length, 2), 0, me);
@@ -980,7 +1007,7 @@ function begin(sim: Sim, me: number, kind: Race['kind'], riderId: string, course
   hud.show(true);
   playMusic(courseById(courseId).song);
   if (isTouch) buildTouch();
-  say(event === 'race' ? 'Racers ready!' : 'Show off time!', true);
+  say(event === 'race' ? 'Racers ready!' : event === 'carnage' ? 'Carnage! Anything goes!' : 'Show off time!', true);
 }
 
 // ------------------------------------------------------------------ events from the sim
@@ -1125,7 +1152,7 @@ function handleEvent(e: SimEvent): void {
       if (mine) {
         sfx.finish();
         const r = sim.riders[R.me];
-        hud.big(sim.event === 'race' ? `${r.place}${['st', 'nd', 'rd'][r.place - 1] ?? 'th'}!` : 'TIME!', true, 2200);
+        hud.big(sim.event === 'race' ? `${r.place}${['st', 'nd', 'rd'][r.place - 1] ?? 'th'}!` : sim.event === 'carnage' ? 'FINISH!' : 'TIME!', true, 2200);
         if (sim.event === 'race' && r.place === 1) say(r.rider.shout, true);
         R.endAt = sim.t + 2.6;
       }
@@ -1143,7 +1170,8 @@ function finishSingle(): void {
   const me = sim.riders[R.me];
   const course = courseById(R.courseId);
   let medal = 0;
-  if (R.event === 'race') medal = me.place === 1 ? 3 : me.place === 2 ? 2 : me.place === 3 ? 1 : 0;
+  // a race and Carnage medal by place (Carnage's places are time less points), a showoff by score
+  if (R.event !== 'showoff') medal = me.place === 1 ? 3 : me.place === 2 ? 2 : me.place === 3 ? 1 : 0;
   else medal = me.score >= course.showoff[2] ? 3 : me.score >= course.showoff[1] ? 2 : me.score >= course.showoff[0] ? 1 : 0;
   const unlocks: string[] = [];
   const before = { golds: totalGolds(), riderG: riderGolds(R.riderId), pct: bookPct(R.riderId) };
@@ -1156,10 +1184,11 @@ function finishSingle(): void {
     const key = `${R.courseId}:${R.event}`;
     if (medal > (m[key] ?? 0)) m[key] = medal;
     const bk = `${R.riderId}:${key}`;
-    if (R.event === 'race') {
-      if (profile.best[bk] === undefined || me.finishT < profile.best[bk]) {
+    if (R.event !== 'showoff') {
+      const tm = R.event === 'carnage' ? carnageTime(me.finishT, me.score) : me.finishT;
+      if (profile.best[bk] === undefined || tm < profile.best[bk]) {
         newBest = profile.best[bk] !== undefined;
-        profile.best[bk] = me.finishT;
+        profile.best[bk] = tm;
       }
     } else if (me.score > (profile.best[bk] ?? 0)) {
       newBest = profile.best[bk] !== undefined;
@@ -1169,7 +1198,7 @@ function finishSingle(): void {
   profile.races++;
   // coins for the Store: a race pays by place, a showoff by medal (Quick Race too)
   const showMedal = me.score >= course.showoff[2] ? 3 : me.score >= course.showoff[1] ? 2 : me.score >= course.showoff[0] ? 1 : 0;
-  const coins = coinsFor(R.event, me.place, R.event === 'race' ? 0 : showMedal);
+  const coins = coinsFor(R.event, me.place, R.event === 'showoff' ? showMedal : 0);
   profile.coins = (profile.coins ?? 0) + coins;
   save();
   const now = snapshotUnlocks(R.riderId);
@@ -1177,19 +1206,23 @@ function finishSingle(): void {
   const gained = upgradePoints(R.riderId).earned - ptsBefore;
   if (gained > 0) unlocks.unshift(`+${gained} upgrade points for ${riderName(R.riderId).split(' ')[0]}: spend them in the Locker`);
   const rows = [...sim.riders].sort((a, b) => a.place - b.place);
+  const carnage = R.event === 'carnage';
   const d = screen(`<div class="panel results wide">
-    <div class="title">${R.event === 'race' ? 'Race' : 'Showoff'} <em>results</em></div>
+    <div class="title">${EVENT_NAME[R.event]} <em>results</em></div>
     <div class="hint">${esc(course.name)}${R.kind === 'career' ? ' · World Circuit' : ' · Quick Race'}</div>
+    ${carnage ? '<div id="cboard"></div><div class="row" style="justify-content:center;margin-top:10px"><button class="btn ghost" data-skip data-pad-start><span>Skip ▶</span></button></div>' : ''}
+    <div id="after" style="${carnage ? 'display:none' : ''}">
     ${R.kind === 'career' ? `<div class="bigmedal" style="color:${medal ? ['', '#e0904a', '#dfe7ee', '#ffcf33'][medal] : '#ff7a9a'}">${medal ? `${medalName[medal]} medal!` : R.event === 'race' ? 'No medal: top 3 next time' : `No medal: ${course.showoff[0].toLocaleString()} for bronze`}</div>` : ''}
-    <table>${rows.map((r) => `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(r.name)}</td><td>${R.event === 'race' ? fmtTime(r.finishT) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`).join('')}</table>
+    ${carnage ? '' : `<table>${rows.map((r) => `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(r.name)}</td><td>${R.event === 'race' ? fmtTime(r.finishT) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`).join('')}</table>`}
     ${R.event === 'showoff' ? medalScores(course, me.score) : ''}
     ${runStatsHtml(sim, rows.map((r) => r.idx), R.me)}
     ${coins ? `<div class="unlock">🪙 +${coins.toLocaleString()} coins for the Store</div>` : ''}
     ${newBest ? `<div class="unlock">⏱️ New personal best!</div>` : ''}
     ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in ${esc(riderName(R.riderId).split(' ')[0])}'s Trick Book (${bookPct(R.riderId)}%)</div>` : ''}
     ${unlocks.map((u) => `<div class="unlock">🔓 ${esc(u)}</div>`).join('')}
-    <div class="row" style="margin-top:12px"><button class="btn" data-again data-pad-start><span>Again</span></button><button class="btn ghost" data-next><span>${R.kind === 'career' ? 'Circuit' : 'Menu'}</span></button></div></div>`);
-  if (medal === 3) say('Gold medal!', true);
+    <div class="row" style="margin-top:12px"><button class="btn" data-again ${carnage ? '' : 'data-pad-start'}><span>Again</span></button><button class="btn ghost" data-next><span>${R.kind === 'career' ? 'Circuit' : 'Menu'}</span></button></div></div></div>`);
+  if (carnage) playCarnageBoard(d, sim.riders.map((r) => ({ idx: r.idx, name: r.name, time: r.finishT, score: r.score, me: r.idx === R.me, bot: !r.human })), () => medal === 3 && say('Gold medal!', true));
+  else if (medal === 3) say('Gold medal!', true);
   hud.show(false);
   touchEl?.remove();
   quietRide();
@@ -1199,6 +1232,29 @@ function finishSingle(): void {
     if (R.kind === 'career') circuit(R.riderId);
     else quickPick(R.riderId);
   });
+}
+
+const EVENT_NAME: Record<EventKind, string> = { race: 'Race', showoff: 'Showoff', carnage: 'Carnage' };
+
+/** a Carnage results screen: play the board, then show the rest (medal, stats, buttons) */
+function playCarnageBoard(d: HTMLElement, rows: CarnageRow[], after: () => void): void {
+  const host = d.querySelector('#cboard') as HTMLElement;
+  const rest = d.querySelector('#after') as HTMLElement;
+  const skipBtn = d.querySelector('[data-skip]') as HTMLElement;
+  const ctl = playCarnage(host, rows, {
+    // (a time less points can go below zero for a huge score: shown as minus)
+    fmt: (s) => (s < 0 ? `−${fmtTime(-s)}` : fmtTime(s)),
+    blast: () => sfx.letter(3),
+    medal: (p) => (p === 1 ? sfx.itemGot() : sfx.letter(p)),
+    done: () => {
+      skipBtn.parentElement?.remove();
+      rest.style.display = '';
+      rest.classList.add('fadein');
+      (rest.querySelector('[data-again]') as HTMLElement | null)?.setAttribute('data-pad-start', '');
+      after();
+    },
+  });
+  on(d, '[data-skip]', () => ctl.skip());
 }
 
 /** a showoff's medal scores, always shown on its results, with the ones you reached lit */
@@ -1229,17 +1285,21 @@ function onlineResults(res: Result[]): void {
   const coins = mine ? coinsFor(R.event, mine.place, showMedal) : 0;
   profile.coins = (profile.coins ?? 0) + coins;
   save();
+  const carnage = R.event === 'carnage';
   const d = screen(`<div class="panel results wide">
-    <div class="title">${R.event === 'race' ? 'Race' : 'Showoff'} <em>results</em></div>
-    <table>${rows.map((r) => {
+    <div class="title">${EVENT_NAME[R.event]} <em>results</em></div>
+    ${carnage ? '<div id="cboard"></div><div class="row" style="justify-content:center;margin-top:10px"><button class="btn ghost" data-skip data-pad-start><span>Skip ▶</span></button></div>' : ''}
+    <div id="after" style="${carnage ? 'display:none' : ''}">
+    ${carnage ? '' : `<table>${rows.map((r) => {
       const x = sim.riders[r.idx];
       return `<tr class="${r.idx === R.me ? 'me' : ''}"><td>${r.place}</td><td>${esc(x?.name ?? '?')}${x?.bot ? ' 🤖' : ''}</td><td>${R.event === 'race' ? fmtTime(r.time) : ''}</td><td style="text-align:right">${r.score.toLocaleString()} pts</td></tr>`;
-    }).join('')}</table>
+    }).join('')}</table>`}
     ${R.event === 'showoff' ? medalScores(course, mine?.score ?? 0) : ''}
     ${runStatsHtml(sim, rows.map((r) => r.idx), R.me)}
     ${coins ? `<div class="unlock">🪙 +${coins.toLocaleString()} coins for the Store</div>` : ''}
     ${R.newBook.size ? `<div class="unlock">📖 ${R.newBook.size} new trick${R.newBook.size === 1 ? '' : 's'} in the Trick Book</div>` : ''}
-    <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-lobby><span>Back to lobby</span></button>' : '<span class="hint">Waiting for the host…</span>'}<button class="btn ghost" data-leave><span>Leave</span></button></div></div>`);
+    <div class="row" style="margin-top:12px">${online.host ? '<button class="btn" data-lobby><span>Back to lobby</span></button>' : '<span class="hint">Waiting for the host…</span>'}<button class="btn ghost" data-leave><span>Leave</span></button></div></div></div>`);
+  if (carnage) playCarnageBoard(d, res.map((r) => ({ idx: r.idx, name: sim.riders[r.idx]?.name ?? '?', time: r.time, score: r.score, me: r.idx === R.me, bot: !!sim.riders[r.idx]?.bot })), () => {});
   hud.show(false);
   touchEl?.remove();
   quietRide();

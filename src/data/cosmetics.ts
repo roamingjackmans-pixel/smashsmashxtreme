@@ -181,7 +181,7 @@ export interface Looks {
 }
 
 /** coins for a result: a race pays by place, a showoff by medal */
-export function coinsFor(event: 'race' | 'showoff', place: number, medal: number): number {
-  if (event === 'race') return place === 1 ? 500 : place === 2 ? 250 : place === 3 ? 100 : 0;
+export function coinsFor(event: 'race' | 'showoff' | 'carnage', place: number, medal: number): number {
+  if (event !== 'showoff') return place === 1 ? 500 : place === 2 ? 250 : place === 3 ? 100 : 0;
   return medal === 3 ? 500 : medal === 2 ? 250 : medal === 1 ? 100 : 0;
 }

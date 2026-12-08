@@ -7,12 +7,18 @@ const BASE = '/games/SmashSmashXtreme/';
 // Accounts, cloud saves and the online room relay are Shoallhell's server (shared accounts, game id `sx`).
 const SERVER = process.env.SHOALLHELL_SERVER || 'http://localhost:3031';
 
+/** major.minor from package.json; the last number counts the commits since the one that set that version (so a new
+ * version starts at .0) */
 function gameVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
   const [major = '1', minor = '0'] = pkg.version.split('.');
   try {
     const git = (...a: string[]) => execFileSync('git', a, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-    return `${major}.${minor}.${git('rev-list', '--count', 'HEAD')} (${git('rev-parse', '--short', 'HEAD')})`;
+    const head = git('rev-parse', '--short', 'HEAD');
+    // the commit where package.json got this version
+    const from = git('log', '-1', '--format=%H', '-S', `"version": "${pkg.version}"`, '--', 'package.json');
+    const n = from ? git('rev-list', '--count', `${from}..HEAD`) : git('rev-list', '--count', 'HEAD');
+    return `${major}.${minor}.${n} (${head})`;
   } catch {
     return pkg.version;
   }

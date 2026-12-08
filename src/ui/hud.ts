@@ -1,5 +1,5 @@
 // The race HUD: place, clock, score, boost meter with the XTREME letters, item slot, course progress, trick callouts.
-import { ITEM_INFO, XTREME_HOLD, type Sim } from '../game/sim';
+import { CARNAGE_PTS_PER_SEC, ITEM_INFO, XTREME_HOLD, type Sim } from '../game/sim';
 import { XTREME } from '../data/tricks';
 
 const ord = (n: number) => `${n}<sup>${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}</sup>`;
@@ -89,7 +89,8 @@ export class Hud {
       this.clock.style.color = show && sim.timeLimit - sim.clock < 10 ? '#ff5a7a' : '';
     }
     if (r.score !== this.last.score) {
-      this.score.innerHTML = `${r.score.toLocaleString()}<small>${show ? 'points' : 'trick points'}</small>`;
+      // in Carnage your points come off your time: show how much
+      this.score.innerHTML = `${r.score.toLocaleString()}<small>${show ? 'points' : sim.event === 'carnage' ? `points · −${(r.score / CARNAGE_PTS_PER_SEC).toFixed(1)}s` : 'trick points'}</small>`;
       this.last.score = r.score;
     }
     const kmh = Math.round(r.v * 3.6);

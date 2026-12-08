@@ -246,6 +246,10 @@ export interface Entrant {
 }
 
 const G_AIR = 15;
+/** Carnage: every this many trick points takes a second off your finishing time */
+export const CARNAGE_PTS_PER_SEC = 10000;
+/** a Carnage finishing time: the time, less a second for every 10,000 points */
+export const carnageTime = (finishT: number, score: number): number => finishT - score / CARNAGE_PTS_PER_SEC;
 /** how long a shove's punch takes (seconds) */
 export const SHOVE_TIME = 0.4;
 /** how far (metres) past its sides an avalanche's spray knocks riders down (the view draws the spray this wide) */
@@ -300,8 +304,9 @@ export class Sim {
   constructor(course: Course, event: EventKind, items: boolean, entrants: Entrant[], seed = 1) {
     this.course = course;
     this.event = event;
-    this.items = items;
-    this.track = new Track(course, event, items);
+    // Carnage always has every item
+    this.items = items || event === 'carnage';
+    this.track = new Track(course, event, this.items);
     this.rnd = rng(seed);
     this.timeLimit = event === 'showoff' ? course.showoffTime : 0;
     this.boxTaken = this.track.boxes.map((b) => new Float32Array(b.xs.length));
@@ -1611,7 +1616,8 @@ export class Sim {
 
   places(): void {
     const order = [...this.riders].sort((a, b) => {
-      if (a.finished && b.finished) return a.finishT - b.finishT;
+      // (in Carnage, those who have finished go by their time less their points)
+      if (a.finished && b.finished) return this.event === 'carnage' ? carnageTime(a.finishT, a.score) - carnageTime(b.finishT, b.score) : a.finishT - b.finishT;
       if (a.finished) return -1;
       if (b.finished) return 1;
       return b.s - a.s;

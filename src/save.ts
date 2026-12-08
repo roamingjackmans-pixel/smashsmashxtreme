@@ -72,7 +72,7 @@ export function mergeProfiles(a: Profile, b: Profile): Profile {
       out.medals[r] ??= {};
       for (const [k, v] of Object.entries(m)) out.medals[r][k] = Math.max(out.medals[r][k] ?? 0, v);
     }
-  for (const [k, v] of Object.entries(b.best)) out.best[k] = k.endsWith(':race') ? Math.min(out.best[k] ?? Infinity, v) : Math.max(out.best[k] ?? 0, v);
+  for (const [k, v] of Object.entries(b.best)) out.best[k] = k.endsWith(':race') || k.endsWith(':carnage') ? Math.min(out.best[k] ?? Infinity, v) : Math.max(out.best[k] ?? 0, v);
   for (const src of [a, b]) for (const [r, list] of Object.entries(src.book)) out.book[r] = [...new Set([...(out.book[r] ?? []), ...list])];
   out.races = Math.max(a.races, b.races);
   out.upgrades = { ...(b.upgrades ?? {}), ...(a.upgrades ?? {}) };
