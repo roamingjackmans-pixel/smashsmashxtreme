@@ -66,3 +66,24 @@ describe('jumping', () => {
     void y0;
   });
 });
+
+describe('crouching for a jump', () => {
+  it('is a little faster than standing up, but not as fast as a tuck', () => {
+    // the same stretch, the same 32 m/s start: what is left after one second
+    const speedAfter = (inp: Partial<Input>) => {
+      const sim = rider();
+      const r = sim.riders[0];
+      r.x = 0;
+      r.v = 32;
+      r.charge = inp.jump ? 0.5 : 0;
+      r.jumpWas = !!inp.jump;
+      step(sim, inp, 60);
+      return r.v;
+    };
+    const stand = speedAfter({});
+    const crouch = speedAfter({ jump: true });
+    const tuck = speedAfter({ up: 1 });
+    expect(crouch).toBeGreaterThan(stand + 0.1);
+    expect(crouch).toBeLessThan(tuck);
+  });
+});

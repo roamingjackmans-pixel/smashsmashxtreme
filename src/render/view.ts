@@ -94,7 +94,7 @@ interface RiderView {
 export class View {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(70, 1, 0.3, 4000);
+  camera = new THREE.PerspectiveCamera(70, 1, 0.3, 7000);
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   world: WorldBits | null = null;

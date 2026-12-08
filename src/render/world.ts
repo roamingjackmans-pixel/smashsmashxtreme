@@ -418,18 +418,35 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   }
 
   // ---------------------------------------------------------------- mountains far away: craggy peaks with snow caps
+  // a ring around the whole course, starting past its farthest point, so no peak ever sits on the course
   const mid = Math.floor(T.n / 2);
-  const cx = T.px[mid];
-  const cz = T.pz[mid];
+  let cx = 0;
+  let cz = 0;
+  for (let i = 0; i < T.n; i++) {
+    cx += T.px[i];
+    cz += T.pz[i];
+  }
+  cx /= T.n;
+  cz /= T.n;
   const cy = T.py[mid];
+  let reach = 0;
+  for (let i = 0; i < T.n; i += 4) reach = Math.max(reach, Math.hypot(T.px[i] - cx, T.pz[i] - cz));
+  /** true if a peak of this radius at (x, z) keeps well clear of every part of the course */
+  const clear = (x: number, z: number, rad: number) => {
+    for (let i = 0; i < T.n; i += 4) if (Math.hypot(T.px[i] - x, T.pz[i] - z) < rad * 1.1 + T.w[i] + 250) return false;
+    return true;
+  };
   const mtnMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, fog: false });
   const peaks = [0, 1, 2].map((v) => peakGeometry(T.course.seed * 13 + v, theme));
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2 + R() * 0.2;
-    const d = 1100 + R() * 520;
     const m = new THREE.Mesh(peaks[i % 3], mtnMat);
     const h = 420 + R() * 560;
-    m.scale.set(300 + R() * 280, h, 300 + R() * 280);
+    const rx = 300 + R() * 280;
+    const rz = 300 + R() * 280;
+    let d = reach + Math.max(rx, rz) + 300 + R() * 400;
+    for (let k = 0; k < 20 && !clear(cx + Math.sin(a) * d, cz + Math.cos(a) * d, Math.max(rx, rz)); k++) d += 150;
+    m.scale.set(rx, h, rz);
     m.position.set(cx + Math.sin(a) * d, cy - 280 + h / 2, cz + Math.cos(a) * d);
     m.rotation.y = R() * 6;
     group.add(m);
@@ -437,8 +454,14 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   if (theme.decor === 'lava') {
     // the volcano: a dark peak far off to one side of the course, its crater glowing
     const side = T.course.seed % 2 ? 1 : -1;
-    const vx = cx + Math.cos(T.yaw[mid]) * 1850 * side;
-    const vz = cz - Math.sin(T.yaw[mid]) * 1850 * side;
+    let vd = reach + 1100;
+    let vx = cx + Math.cos(T.yaw[mid]) * vd * side;
+    let vz = cz - Math.sin(T.yaw[mid]) * vd * side;
+    for (let k = 0; k < 20 && !clear(vx, vz, 430); k++) {
+      vd += 200;
+      vx = cx + Math.cos(T.yaw[mid]) * vd * side;
+      vz = cz - Math.sin(T.yaw[mid]) * vd * side;
+    }
     const vol = new THREE.Mesh(peakGeometry(4242, { ...theme, snow: 0x4a2a2a }), mtnMat);
     vol.scale.set(430, 760, 430);
     vol.position.set(vx, cy - 280 + 380, vz);

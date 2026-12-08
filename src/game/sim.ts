@@ -491,7 +491,8 @@ export class Sim {
     // the pull of the slope against drag that tops out near vmax on an average slope
     const pull = 9.8 * grade * 1.7;
     const drag = (9.8 * 0.21 * 1.7 + 2) / (vmax * vmax);
-    let acc = pull + 2 - drag * r.v * r.v * (tuck ? 0.85 : 1) - (brake ? 14 : 0) + boostAcc;
+    // crouched low (a tuck, or winding up for a jump) cuts the wind: a little faster than standing up
+    let acc = pull + 2 - drag * r.v * r.v * (tuck ? 0.85 : charging ? 0.9 : 1) - (brake ? 14 : 0) + boostAcc;
     if (r.spinout > 0) acc -= 16;
     if (r.blizz > 0) acc -= 5;
     if (r.stumble > 0) acc -= 8;
@@ -529,6 +530,7 @@ export class Sim {
     r.jumpWas = inp.jump;
 
     const prevY = r.y;
+    const rampBefore = T.rampH(r.s, r.x);
     r.s += r.v * Math.cos(r.head) * dt;
     r.x += r.v * Math.sin(r.head) * dt;
     const gy = T.groundY(r.s, r.x);
@@ -536,7 +538,9 @@ export class Sim {
     const gvy = Math.max(-40, Math.min(r.v * 0.75, (gy - prevY) / dt));
     // the ground falls away faster than gravity can follow (a ramp lip, a crest): we fly
     const follow = prevY + r.vy * dt - 0.5 * G_AIR * dt * dt;
-    if (pop > 0 || gy < follow - 0.12) {
+    // only a ramp's lip (or the jump button) puts you in the air; anywhere else you stay on the snow, over crests too
+    const offLip = rampBefore > 0.25 && gy < follow - 0.12;
+    if (pop > 0 || offLip) {
       // still crouched at the lip: it counts as letting go right there
       if (pop === 0 && inp.jump && r.charge > 0.2) {
         pop = jumpPop(r.charge) * airK;
