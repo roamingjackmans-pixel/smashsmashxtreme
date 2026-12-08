@@ -310,7 +310,11 @@ export class View {
       const rv = this.riders[i];
       if (!rv) return;
       const m = rv.model;
-      T.world(r.s, r.x, r.y, tmp);
+      // online, a proxy is drawn where it was on this screen, easing over to where its owner says it is
+      const S = r.s + (r.vis?.s ?? 0);
+      const X = r.x + (r.vis?.x ?? 0);
+      const Y = r.y + (r.vis?.y ?? 0);
+      T.world(S, X, Y, tmp);
       m.root.position.set(tmp.x, tmp.y, tmp.z);
       // riders far away are lost in the fog anyway; one right in front of the lens hides the player
       const d2 = camP.distanceToSquared(m.root.position);
@@ -331,7 +335,7 @@ export class View {
         }
         y.g.visible = true;
         y.g.position.copy(m.root.position);
-        y.g.rotation.set(0, T.yawAt(r.s) + Math.sin(this.t * 10) * 0.08, 0);
+        y.g.rotation.set(0, T.yawAt(S) + Math.sin(this.t * 10) * 0.08, 0);
         const run = this.t * 11;
         y.armL.rotation.x = Math.sin(run) * 1.1 - 0.4;
         y.armR.rotation.x = -Math.sin(run) * 1.1 - 0.4;
@@ -339,15 +343,15 @@ export class View {
         y.legR.rotation.x = Math.sin(run) * 0.8;
         y.body.position.y = 3.2 + Math.abs(Math.sin(run)) * 0.35;
         for (let j = 0; j < 4; j++) {
-          T.world(r.s - 1.5, r.x + (Math.random() - 0.5) * 4, r.y + 0.2, tmp);
+          T.world(S - 1.5, X + (Math.random() - 0.5) * 4, Y + 0.2, tmp);
           this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 9, 3 + Math.random() * 5, (Math.random() - 0.5) * 9, 0.7, snowC);
         }
         return;
       }
       const by = this.bigYetis.get(i);
       if (by) by.g.visible = false;
-      const yaw = T.yawAt(r.s) - r.head;
-      const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(r.s)) : Math.atan(T.gradeAt(r.s)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
+      const yaw = T.yawAt(S) - r.head;
+      const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(S)) : Math.atan(T.gradeAt(S)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
       m.root.rotation.set(pitch, yaw, 0, 'YXZ');
       const uber = r.uber >= 0 ? r.rider.ubers[r.uber] : null;
       m.pose(
@@ -378,10 +382,10 @@ export class View {
       );
       // spinout: the whole rider whirls
       if (r.spinout > 0) m.root.rotation.y += r.spinout * 9;
-      const gy = T.groundY(r.s, r.x);
-      T.world(r.s, r.x, gy + 0.05, tmp);
+      const gy = T.groundY(S, X);
+      T.world(S, X, gy + 0.05, tmp);
       rv.shadow.position.set(tmp.x, tmp.y, tmp.z);
-      const hgt = Math.max(0, r.y - gy);
+      const hgt = Math.max(0, Y - gy);
       rv.shadow.scale.setScalar(Math.max(0.3, 1 - hgt * 0.06));
       (rv.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.05, 0.3 - hgt * 0.02);
       rv.bubble.visible = r.shield > 0;
@@ -395,20 +399,20 @@ export class View {
       if ((r.grounded && r.v > 8 && r.crash <= 0) || r.crash > 0) {
         const k = Math.random() < 0.5 ? 0 : Math.min(2, Math.floor(r.v / 14 + Math.abs(r.lean) * 1.5 + (r.crash > 0 ? 2 : 0)));
         for (let j = 0; j < k; j++) {
-          T.world(r.s - 0.6, r.x + (Math.random() - 0.5) * 0.8, gy + 0.1, tmp);
+          T.world(S - 0.6, X + (Math.random() - 0.5) * 0.8, gy + 0.1, tmp);
           const side = -Math.sign(r.lean || 1);
           this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 3 + side * Math.abs(r.lean) * 4 * Math.cos(yaw), 1.5 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.3 + Math.random() * 0.3, snowC);
         }
       }
       // (nothing trails behind a rider in the air: it would hide the trick from the camera)
       if (r.grind >= 0 && Math.random() < 0.8) {
-        T.world(r.s, r.x, r.y, tmp);
+        T.world(S, X, Y, tmp);
         this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.35, COL.rail);
       }
       if ((r.boosting || r.rocket > 0 || r.xtreme) && (r.grounded || r.grind >= 0)) {
         const c = boostColor(r.looks?.powers?.boost, this.t + i, COL.x) ?? (r.rocket > 0 ? COL.rocket : r.xtreme ? COL.x.setHSL((this.t * 0.6 + i * 0.1) % 1, 1, 0.6) : boostC);
         for (let j = 0; j < (r.boosting || r.rocket > 0 ? 2 : 1); j++) {
-          T.world(r.s - 0.8, r.x + (Math.random() - 0.5) * 0.5, r.y + 0.4 + Math.random() * 0.8, tmp);
+          T.world(S - 0.8, X + (Math.random() - 0.5) * 0.5, Y + 0.4 + Math.random() * 0.8, tmp);
           this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.45, c);
         }
       }

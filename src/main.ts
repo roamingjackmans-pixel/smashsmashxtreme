@@ -12,7 +12,8 @@ import { ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from
 import { endFrame, onDevice, PAD, padPressed, pollPad, readInput, rumble, touch, usingPad, wasPressed } from './input';
 import { padNav } from './ui/padnav';
 import { account, forgot, Friends, onAccount, resetPassword, restore, signIn, signOut, type Friend, type FriendsView } from './net/api';
-import { interpolateRemote, Online, type Result, type StartMsg } from './net/online';
+import { Online, type Result, type StartMsg } from './net/online';
+import { smoothProxies } from './net/sync';
 import { View } from './render/view';
 import { bookPct, courseUnlocked, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor } from './save';
 import { fmtTime, Hud } from './ui/hud';
@@ -1298,7 +1299,7 @@ function frame(now: number): void {
       }
       if (R.kind === 'online') {
         online.tick(dt);
-        interpolateRemote(sim, dt);
+        smoothProxies(sim, dt);
       }
       // countdown
       const c = Math.ceil(sim.countdown);

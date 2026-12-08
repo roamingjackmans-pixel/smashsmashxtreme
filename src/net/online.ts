@@ -1,11 +1,14 @@
 // Online races and showoffs through Shoallhell's room relay (game id `sx`, up to 4 people, bots fill the rest).
-// The host runs the bots and passes everyone's state around; each player simulates their own rider and decides
-// whether items hit them. Guests -> host: `guest:msg`; host -> everyone: `host:msg`.
+// Everyone's game simulates every rider on its own screen; each rider's owner (you for your rider, the host for the
+// bots) sends its state, and everyone else's copy is corrected to it smoothly (net/sync.ts). Each game decides the
+// hits on the riders it owns; the host is the true host: it owns the bots, relays the guests' states at once, and
+// decides the results. Guests -> host: `guest:msg`; host -> everyone: `host:msg`.
 import type { Socket } from 'socket.io-client';
 import type { EventKind } from '../data/courses';
 import type { Looks } from '../data/cosmetics';
 import type { Entrant, RState, Sim, SimEvent } from '../game/sim';
 import { getToken, serverBase } from './api';
+import { applyState, HostClock, packState, SEND_HZ } from './sync';
 
 export interface Seat {
   userId: string;
@@ -44,6 +47,8 @@ type Msg =
   | { k: 'cfg'; cfg: RoomCfg }
   | { k: 'snap'; rs: number[][] }
   | { k: 'st'; d: number[] }
+  | { k: 'ping'; t: number }
+  | { k: 'pong'; t: number; h: number; to: string }
   | { k: 'fire'; e: SimEvent & { t: 'fire' } }
   | { k: 'hit'; projId: number; r: number; by: string; blocked: boolean }
   | { k: 'smack'; r: number; by: string; from: number; to?: { s: number; x: number; y: number } }
@@ -60,8 +65,10 @@ export class Online {
   cfg: RoomCfg = { course: 'sunpeak', event: 'race', items: true, bots: 3 };
   sim: Sim | null = null;
   status = '';
-  /** latest state of each guest's rider, as the host last heard it */
-  private guestState = new Map<number, number[]>();
+  /** a guest's estimate of the host's race clock */
+  clock = new HostClock();
+  private pingT = 0;
+  private pings = 0;
   /** what each player wears (guests send theirs to the host, who puts them in the start message) */
   myLooks: Looks | undefined;
   private looksBy = new Map<string, Looks>();
@@ -170,7 +177,6 @@ export class Online {
     const m: StartMsg = { k: 'start', seed: Math.floor(Math.random() * 1e9), cfg: { ...this.cfg }, entrants };
     this.endSent = false;
     this.firstFinish = 0;
-    this.guestState.clear();
     this.socket?.emit('host:msg', m);
     return m;
   }
@@ -179,6 +185,9 @@ export class Online {
   attach(sim: Sim, myUserId: string): void {
     this.sim = sim;
     this.me = myUserId;
+    this.clock.reset();
+    this.pingT = 0;
+    this.pings = 0;
     sim.onFire = (e) => {
       const m: Msg = { k: 'fire', e };
       if (this.host) this.socket?.emit('host:msg', m);
@@ -196,27 +205,35 @@ export class Online {
     };
   }
 
+  /** the host's race clock, here and now */
+  hostNow(): number {
+    const sim = this.sim;
+    if (!sim) return 0;
+    return this.host ? sim.t : this.clock.now(sim.t);
+  }
+
   /** every frame while racing */
   tick(dt: number): void {
     const sim = this.sim;
     if (!sim || !this.socket) return;
+    // guests keep measuring the host's clock: quickly at first, then once a second
+    if (!this.host) {
+      this.pingT -= dt;
+      if (this.pingT <= 0) {
+        this.pingT = this.pings++ < 6 ? 0.2 : 1;
+        this.socket.emit('guest:msg', { k: 'ping', t: sim.t });
+      }
+    }
     this.sendT -= dt;
     if (this.sendT > 0) return;
-    this.sendT = 1 / 15;
+    this.sendT = 1 / SEND_HZ;
+    const now = this.hostNow();
+    // send the riders this game owns: the host its own and the bots, a guest its own
+    const rs = sim.riders.filter((r) => r.local).map((r) => packState(r, now));
     if (this.host) {
-      const rs: number[][] = [];
-      for (const r of sim.riders) {
-        if (r.local) rs.push(pack(r));
-        else {
-          const g = this.guestState.get(r.idx);
-          if (g) rs.push(g);
-        }
-      }
       this.socket.emit('host:msg', { k: 'snap', rs });
       this.checkEnd();
-    } else {
-      for (const r of sim.riders) if (r.local) this.socket.emit('guest:msg', { k: 'st', d: pack(r) });
-    }
+    } else for (const d of rs) this.socket.emit('guest:msg', { k: 'st', d });
   }
 
   private checkEnd(): void {
@@ -248,10 +265,13 @@ export class Online {
       this.cfg = m.cfg;
       this.onStart(m);
     } else if (m.k === 'snap' && this.sim) {
-      for (const d of m.rs) {
-        const r = this.sim.riders[d[0]];
-        if (r && !r.local) unpack(r, d, this.sim.t);
-      }
+      const now = this.hostNow();
+      for (const d of m.rs) applyState(this.sim, d, now);
+    } else if (m.k === 'st' && this.sim) {
+      // another guest's rider, relayed by the host
+      applyState(this.sim, m.d, this.hostNow());
+    } else if (m.k === 'pong' && this.sim) {
+      if (m.to === this.me) this.clock.pong(m.t, m.h, this.sim.t);
     } else if (m.k === 'fire' && this.sim) {
       if (!this.sim.riders[m.e.r]?.local) this.sim.addRemoteFire(m.e);
     } else if (m.k === 'hit' && this.sim) {
@@ -272,10 +292,14 @@ export class Online {
       if (m.looks) this.looksBy.set(_from, m.looks);
       return;
     }
+    if (m.k === 'ping') {
+      this.socket?.emit('host:msg', { k: 'pong', t: m.t, h: this.sim?.t ?? 0, to: _from });
+      return;
+    }
     if (m.k === 'st' && this.sim) {
-      this.guestState.set(m.d[0], m.d);
-      const r = this.sim.riders[m.d[0]];
-      if (r && !r.local) unpack(r, m.d, this.sim.t);
+      applyState(this.sim, m.d, this.sim.t);
+      // straight on to the other guests (not held for the next snapshot)
+      this.socket?.emit('host:msg', m);
     } else if (m.k === 'fire' && this.sim) {
       this.sim.addRemoteFire(m.e);
       this.socket?.emit('host:msg', m);
@@ -300,80 +324,5 @@ export class Online {
     if (!o?.local) return;
     if (m.by === 'portal' && m.to) sim.portalTo(o, m.to, sim.riders[m.from] ?? null);
     else sim.applyHit(o, m.by as never, sim.riders[m.from] ?? null);
-  }
-}
-
-// a rider's state as numbers: [idx, s, x, y, head, v, vy, flags, spin, flip, grab, uber, uberT, tumble, lean, charge, score, finishT, letters]
-function pack(r: RState): number[] {
-  const flags = (r.grounded ? 1 : 0) | (r.grind >= 0 ? 2 : 0) | (r.crash > 0 ? 4 : 0) | (r.finished ? 8 : 0) | (r.shield > 0 ? 16 : 0) | (r.spinout > 0 ? 32 : 0) | (r.xtreme ? 64 : 0) | (r.boosting ? 128 : 0) | (r.rocket > 0 ? 256 : 0) | (r.tweak ? 512 : 0) | (r.rampage > 0 ? 1024 : 0) | (r.moon > 0 ? 2048 : 0);
-  const f = (n: number) => Math.round(n * 100) / 100;
-  return [r.idx, f(r.s), f(r.x), f(r.y), f(r.head), f(r.v), f(r.vy), flags, f(r.spin), f(r.flip), r.grab, r.uber, f(r.uberT), f(r.tumble), f(r.lean), f(r.charge), r.score, f(r.finishT), r.letters];
-}
-
-function unpack(r: RState, d: number[], now: number): void {
-  r.net ??= [];
-  r.net.push({ t: now, s: d[1], x: d[2], y: d[3], head: d[4], v: d[5] });
-  if (r.net.length > 6) r.net.shift();
-  r.vy = d[6];
-  const fl = d[7];
-  r.grounded = !!(fl & 1);
-  r.grind = fl & 2 ? 0 : -1;
-  r.crash = fl & 4 ? 1 : 0;
-  if (fl & 8 && !r.finished) {
-    r.finished = true;
-    r.finishT = d[17];
-  }
-  r.shield = fl & 16 ? 1 : 0;
-  r.spinout = fl & 32 ? 0.5 : 0;
-  r.xtreme = !!(fl & 64);
-  r.boosting = !!(fl & 128);
-  r.rocket = fl & 256 ? 0.5 : 0;
-  r.tweak = !!(fl & 512);
-  r.rampage = fl & 1024 ? 1 : 0;
-  r.moon = fl & 2048 ? 1 : 0;
-  r.spin = d[8];
-  r.flip = d[9];
-  r.grab = d[10];
-  r.uber = d[11];
-  r.uberT = d[12];
-  r.tumble = d[13];
-  r.lean = d[14];
-  r.charge = d[15];
-  r.score = d[16];
-  r.letters = d[18];
-}
-
-/** move remote riders smoothly between snapshots (drawn about 120 ms behind) */
-export function interpolateRemote(sim: Sim, dt: number): void {
-  for (const r of sim.riders) {
-    if (r.local || !r.net || !r.net.length) continue;
-    const target = sim.t - 0.12;
-    const n = r.net;
-    let a = n[0];
-    let b = n[n.length - 1];
-    for (let i = 0; i < n.length - 1; i++)
-      if (n[i].t <= target && n[i + 1].t >= target) {
-        a = n[i];
-        b = n[i + 1];
-        break;
-      }
-    let k = b.t > a.t ? (target - a.t) / (b.t - a.t) : 1;
-    // past the newest: carry on at its speed for a little while
-    if (target > b.t) {
-      const ex = Math.min(0.25, target - b.t);
-      r.s = b.s + b.v * Math.cos(b.head) * ex;
-      r.x = b.x;
-      r.y = b.y;
-      r.head = b.head;
-      r.v = b.v;
-      continue;
-    }
-    k = Math.max(0, Math.min(1, k));
-    r.s = a.s + (b.s - a.s) * k;
-    r.x = a.x + (b.x - a.x) * k;
-    r.y = a.y + (b.y - a.y) * k;
-    r.head = a.head + (b.head - a.head) * k;
-    r.v = a.v + (b.v - a.v) * k;
-    if (r.crash > 0) r.tumble += dt;
   }
 }

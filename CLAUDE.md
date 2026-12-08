@@ -12,8 +12,11 @@ branch (games repo `deploy/library.json`). Card clip recipe: `C:\dev\GamesSite\d
   (`Track.groundY`), there is no mesh collision. The snow mesh in `render/world.ts` must be built from the same formula.
 - Rider stats must stay lopsided (owner's request: "very different"); `tests/sim.test.ts` prints bot results per
   rider and course; keep every course finishable by bots and top speeds sane (~100-130 km/h cruising).
-- Online: each player simulates their own rider and decides whether items hit them; the host runs the bots. Room
-  size is Shoallhell's limit (4 people).
+- Online (`src/net/sync.ts`, the Dungeon Joe way): every game simulates every rider; each rider's owner (the player,
+  or the host for bots) sends its state 20x a second stamped with the host clock (ping/pong), and the others replay
+  their copy forward from it and ease the difference away. Whoever simulates a victim decides hits on it; the host
+  relays guest states at once and decides results. `tests/netsync.test.ts` checks it under lag. Room size is
+  Shoallhell's limit (4 people).
 
 ## Commands
 ```powershell

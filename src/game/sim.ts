@@ -141,8 +141,12 @@ export interface RState {
   jumpWas: boolean;
   itemWas: boolean;
   shoveWas: boolean;
-  /** interpolation targets for remote riders */
-  net?: { t: number; s: number; x: number; y: number; head: number; v: number }[];
+  /** online, a rider this game does not own (a proxy): the input its owner last reported, held to predict it */
+  netIn?: Input;
+  /** the input this rider was last stepped with (its owner sends it along with its state) */
+  lastIn?: Input;
+  /** online: where a proxy is drawn relative to where it is simulated, eased to zero after each correction */
+  vis?: { s: number; x: number; y: number };
   /** bot brain memory */
   brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: number; tweakAt: number; targetX: number; itemWait: number; lane: number };
 }
@@ -354,6 +358,7 @@ export class Sim {
   }
 
   emit(e: SimEvent): void {
+    if (this.proxying) return;
     this.events.push(e);
   }
 
@@ -375,19 +380,34 @@ export class Sim {
     this.humanS = -1e9;
     for (const r of this.riders) if (r.human && !r.finished && r.s > this.humanS) this.humanS = r.s;
     for (const r of this.riders) {
-      if (!r.local) continue;
-      const inp = inputs.get(r.idx) ?? noInput();
-      if (r.finished) {
-        this.coast(r, dt);
-        continue;
-      }
-      this.ride(r, inp, dt);
+      if (r.local) this.stepRider(r, inputs.get(r.idx) ?? noInput(), dt);
+      else if (r.netIn) this.stepProxy(r, dt);
     }
     this.collideRiders(dt);
     this.stepProjectiles(dt);
     this.places();
     if (this.timeLimit && this.clock >= this.timeLimit) {
       for (const r of this.riders) if (r.local && !r.finished) this.finish(r);
+    }
+  }
+
+  private stepRider(r: RState, inp: Input, dt: number): void {
+    r.lastIn = inp;
+    if (r.finished) this.coast(r, dt);
+    else this.ride(r, inp, dt);
+  }
+  /** true while stepping a proxy: it moves like any rider, but nothing it does counts (no events, items, gems, finish
+   * or hits on anyone but the riders this game owns: those are decided here, as they are seen here) */
+  proxying = false;
+  /** step a rider owned elsewhere with the input its owner last sent, so it moves smoothly between their updates */
+  stepProxy(r: RState, dt: number): void {
+    this.proxying = true;
+    try {
+      const inp = r.netIn!;
+      if (r.finished) this.coast(r, dt);
+      else this.ride(r, inp, dt);
+    } finally {
+      this.proxying = false;
     }
   }
 
@@ -468,7 +488,7 @@ export class Sim {
     const cap = vmax + (r.boosting ? 5 + STAT(st, 'boost') * 0.4 : 0) + (r.rocket > 0 ? 12 : 0);
 
     // shove (a punch at whoever is beside you)
-    if (inp.shove && !r.shoveWas && r.shoveCd <= 0 && r.grounded) {
+    if (inp.shove && !r.shoveWas && r.shoveCd <= 0 && r.grounded && !this.proxying) {
       r.shoveCd = 1.2;
       for (const o of this.riders) {
         if (o === r || o.finished) continue;
@@ -478,7 +498,7 @@ export class Sim {
     r.shoveWas = inp.shove;
 
     // items
-    if (inp.item && !r.itemWas && r.item && r.roll <= 0) this.useItem(r);
+    if (inp.item && !r.itemWas && r.item && r.roll <= 0 && !this.proxying) this.useItem(r);
     r.itemWas = inp.item;
 
     if (r.grind >= 0) this.rideRail(r, inp, dt, vmax, boostAcc);
@@ -511,8 +531,8 @@ export class Sim {
         this.emit({ t: 'pad', r: r.idx });
       }
     }
-    // item boxes
-    if (this.items) {
+    // item boxes (a proxy's owner picks up its own)
+    if (this.items && !this.proxying) {
       T.boxes.forEach((b, bi) => {
         if (Math.abs(b.s - r.s) > 2) return;
         b.xs.forEach((bx, k) => {
@@ -540,7 +560,7 @@ export class Sim {
       }
     }
     // finish
-    if (r.s >= T.length) this.finish(r);
+    if (r.s >= T.length && !this.proxying) this.finish(r);
   }
 
   private rideGround(r: RState, inp: Input, dt: number, vmax: number, cap: number, boostAcc: number, w: number): void {
@@ -1193,8 +1213,9 @@ export class Sim {
     r.y = T.groundY(r.s, r.x);
     r.vy = 0;
     r.grounded = true;
-    for (const o of this.riders) if (o !== r && !o.finished && o.crash <= 0 && Math.abs(o.s - r.s) < 4 && Math.abs(o.x - r.x) < 3.5) this.applyHit(o, 'rampage', r);
-    if (r.s >= T.length) this.finish(r);
+    // whoever simulates the victim decides (online, each game flattens its own riders as it sees the yeti)
+    for (const o of this.riders) if (o !== r && o.local && !o.finished && o.crash <= 0 && Math.abs(o.s - r.s) < 4 && Math.abs(o.x - r.x) < 3.5) this.applyHit(o, 'rampage', r);
+    if (r.s >= T.length && !this.proxying) this.finish(r);
   }
 
   blizzard(o: RState): void {
@@ -1313,6 +1334,8 @@ export class Sim {
 
   applyHit(o: RState, by: ItemKind | 'shove' | 'hazard', from: RState | null): void {
     if (o.crash > 0 || o.finished || o.rampage > 0) return;
+    // a proxy's moves only ever hit riders this game owns
+    if (this.proxying && !o.local) return;
     if (!o.local) {
       this.onRemoteHit?.(o, by, from);
       return;
