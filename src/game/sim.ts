@@ -173,6 +173,10 @@ export function airRates(r: { stats: Stats }): { spin: number; flip: number } {
   const tr = r.stats.tricks;
   return { spin: 3.2 + tr * 0.55, flip: 2.6 + tr * 0.36 };
 }
+/** a jump's pop (m/s up) from how far the crouch was wound: almost nothing for a tap, 9.5 for a full half-second */
+export function jumpPop(charge: number): number {
+  return 9.5 * Math.pow(Math.max(0, Math.min(1, charge)), 1.4);
+}
 /** how much of a jump's lift a rider gets: a little for the low-Air starters, the full jump with Air 12 */
 export function airScale(st: Stats): number {
   return 0.55 + st.air * 0.04;
@@ -515,9 +519,10 @@ export class Sim {
     let pop = 0;
     const airK = airScale(st);
     let charged = 0;
-    if (inp.jump) r.charge = Math.min(1, r.charge + dt * 1.8);
+    // the crouch winds up over half a second: a tap barely leaves the snow, a full crouch is a full jump
+    if (inp.jump) r.charge = Math.min(1, r.charge + dt * 2);
     else if (r.jumpWas && r.charge > 0) {
-      pop = (3.5 + r.charge * 5.5) * airK;
+      pop = jumpPop(r.charge) * airK;
       charged = r.charge;
       r.charge = 0;
     }
@@ -534,7 +539,7 @@ export class Sim {
     if (pop > 0 || gy < follow - 0.12) {
       // still crouched at the lip: it counts as letting go right there
       if (pop === 0 && inp.jump && r.charge > 0.2) {
-        pop = (3.5 + r.charge * 5.5) * airK;
+        pop = jumpPop(r.charge) * airK;
         charged = r.charge;
         r.charge = 0;
       }
@@ -759,6 +764,9 @@ export class Sim {
     const bad = spinErr > tol || flipErr > tol * 1.1 || uberUnfinished || grabbing;
     r.y = gy;
     r.grounded = !onRail;
+    // landing takes the crouch away: to jump again you wind up again from nothing
+    r.charge = 0;
+    r.chSpin = r.chFlip = 0;
     const hard = Math.min(1, Math.max(0, -r.vy / 22));
     r.vy = 0;
     if (bad && r.airT > 0.15) {
