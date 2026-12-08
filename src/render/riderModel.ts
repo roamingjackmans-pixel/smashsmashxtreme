@@ -281,6 +281,12 @@ const SKI_GRABS: Record<number, { g: Pose; tw: Pose }> = {
   12: { g: { aLx: -0.3, aLz: -1.45, aRx: -0.3, aRz: 1.45, tLx: -1.35, sL: 0.1, tRx: 0.95, sR: 0.25, toX: 0.15 }, tw: { tLx: -0.4, tRx: 0.45, aLz: -0.3, aRz: 0.3, toX: 0.25 } },
 };
 
+/** how much bigger a tweak's own moves are than the table says */
+const TWEAK_GAIN = 1.9;
+/** for each grab, how the whole body lays over when it is tweaked: [roll, pitch] (radians) */
+const BOARD_LAY: Record<number, [number, number]> = { 1: [0.55, 0.1], 2: [-0.55, 0.1], 4: [0.35, -0.45], 8: [-0.35, 0.45], 5: [0.5, 0.35], 3: [-0.6, -0.35], 10: [-0.55, 0.3], 12: [0.45, -0.5] };
+const SKI_LAY: Record<number, [number, number]> = { 1: [0.5, 0.15], 2: [-0.5, 0.15], 4: [0.2, -0.5], 8: [-0.25, 0.45], 5: [0.45, 0.4], 3: [-0.5, -0.4], 10: [-0.6, 0.25], 12: [0.35, -0.3] };
+
 const V1 = new THREE.Vector3();
 const V2 = new THREE.Vector3();
 const V3 = new THREE.Vector3();
@@ -322,6 +328,9 @@ export class RiderModel {
   private crouchX = 0.2;
   private wasGrounded = true;
   private grindK = 0;
+  /** how far into a tweak (0-1, with a little overshoot as it snaps in) */
+  private tweakK = 0;
+  private tweakV = 0;
   private first = true;
 
   constructor(rider: Rider, outfitIdx: number, gearId: string) {
@@ -622,12 +631,33 @@ export class RiderModel {
     const gp = p.grab ? table[p.grab] : null;
     if (gp && !p.uber) {
       for (const [k, v] of Object.entries(gp.g)) T[k as keyof J] = v as number;
-      if (p.tweak) for (const [k, v] of Object.entries(gp.tw)) T[k as keyof J] += v as number;
+      // the tweak: its own moves, made big, and the whole body laid over (a different way for every grab)
+      const tw = this.tweakK;
+      if (tw > 0.01) {
+        for (const [k, v] of Object.entries(gp.tw)) T[k as keyof J] += (v as number) * TWEAK_GAIN * tw;
+        const lay = (ski ? SKI_LAY : BOARD_LAY)[p.grab] ?? [0, 0];
+        T.roll += lay[0] * tw;
+        T.pitch += lay[1] * tw;
+        T.toY += lay[0] * 0.5 * tw;
+        // the free arm flings out for balance
+        T.aLz -= 0.35 * tw;
+        T.aRz += 0.35 * tw;
+      }
+      // keep every joint inside what a body can do
+      T.tLx = Math.max(-2.5, Math.min(1.0, T.tLx));
+      T.tRx = Math.max(-2.5, Math.min(1.0, T.tRx));
+      T.sL = Math.max(0, Math.min(2.7, T.sL));
+      T.sR = Math.max(0, Math.min(2.7, T.sR));
+      T.toX = Math.max(-0.9, Math.min(1.3, T.toX));
     }
 
     // ------------------------------------------------ ease every joint toward its target
     const C = this.cur;
-    const fast = Math.min(1, dt * (gp ? 16 : 11));
+    // the tweak snaps in on a spring (a little overshoot), and lets go just as fast
+    const want = gp && p.tweak && !p.uber ? 1 : 0;
+    this.tweakV += ((want - this.tweakK) * 420 - this.tweakV * 26) * Math.min(dt, 0.05);
+    this.tweakK = Math.max(0, Math.min(1.25, this.tweakK + this.tweakV * Math.min(dt, 0.05)));
+    const fast = Math.min(1, dt * (gp ? (p.tweak ? 24 : 16) : 11));
     for (const k of JOINTS) C[k] = this.first ? T[k] : C[k] + (T[k] - C[k]) * fast;
     this.first = false;
     this.grindK += ((p.grinding ? 1 : 0) - this.grindK) * Math.min(1, dt * 10);

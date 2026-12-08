@@ -344,6 +344,14 @@ export class View {
           this.spray.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 3 + side * Math.abs(r.lean) * 4 * Math.cos(yaw), 1.5 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.3 + Math.random() * 0.3, snowC);
         }
       }
+      // a tweaked grab throws sparkles off the board or skis
+      if (r.tweak && r.grab && !r.grounded) {
+        const c = COL.x.setHSL((this.t * 1.5 + i * 0.2) % 1, 1, 0.65);
+        for (let j = 0; j < 3; j++) {
+          T.world(r.s - 0.3, r.x + (Math.random() - 0.5) * 1.2, r.y + 0.3 + Math.random() * 0.6, tmp);
+          this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 4, Math.random() * 2.5, (Math.random() - 0.5) * 4, 0.45, c);
+        }
+      }
       if (r.grind >= 0 && Math.random() < 0.8) {
         T.world(r.s, r.x, r.y, tmp);
         this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.35, COL.rail);

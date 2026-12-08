@@ -129,7 +129,7 @@ export class Hud {
       if (r.uber >= 0) bits.push(`UBER: ${r.rider.ubers[r.uber].name}`);
       if (flips >= 0.5) bits.push(`${Math.round(flips)} flip${Math.round(flips) === 1 ? '' : 's'}`);
       if (deg >= 180) bits.push(String(deg));
-      if (r.grab) bits.push('grab!');
+      if (r.grab) bits.push(r.tweak ? '<span class="chain">TWEAKED!</span>' : 'grab!');
       this.live.innerHTML = bits.join(' · ') + (r.chain > 0 ? ` <span class="chain">x${(1 + Math.min(8, r.chain + 1) * 0.25).toFixed(2)}</span>` : '');
     } else if (r.grind >= 0) this.live.textContent = `Grinding ${r.grindT.toFixed(1)}s`;
     else this.live.textContent = '';
