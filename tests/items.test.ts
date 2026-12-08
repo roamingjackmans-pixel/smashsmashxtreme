@@ -68,6 +68,63 @@ describe('the wild items', () => {
     // a rider flat out on boost goes about 40 m/s (144 km/h): in 5 s the avalanche is well clear of one
     expect(p.s - s0).toBeGreaterThan(40 * 5 + 30);
   });
+  it('an Avalanche takes one trail where the course splits, never the ridge between', () => {
+    let splits = 0;
+    for (const course of COURSES) {
+      const sim = new Sim(course, 'race', true, [{ riderId: RIDERS[0].id, name: 'A', outfit: 0, gear: 'b-plank', local: true, human: false, bot: true }], 3);
+      sim.countdown = 0;
+      const T = sim.track;
+      // the first place the trail is fully split
+      let sp = -1;
+      for (let s = 300; s < T.length - 400 && sp < 0; s += 5) if (T.lanes(s).length === 2 && T.ridge(s).I > 4) sp = s;
+      if (sp < 0) continue;
+      splits++;
+      const a = sim.riders[0];
+      a.s = sp - 150;
+      a.x = 0;
+      a.y = T.groundY(a.s, 0);
+      a.v = 30;
+      a.item = 'avalanche';
+      a.ammo = 1;
+      sim.useItem(a);
+      const p = sim.projs.find((q) => q.kind === 'avalanche')!;
+      let onRidge = 0;
+      let inSplit = 0;
+      for (let i = 0; i < 60 * 8 && p.ttl > 0; i++) {
+        sim.step(1 / 60, new Map([[0, noInput()]]));
+        a.s = p.s - 200;
+        const ls = T.lanes(p.s);
+        if (ls.length === 2 && T.ridge(p.s).I > 4) {
+          inSplit++;
+          if (p.x > ls[0][1] && p.x < ls[1][0]) onRidge++;
+        }
+      }
+      expect(inSplit, course.name).toBeGreaterThan(10);
+      expect(onRidge, course.name).toBe(0);
+    }
+    expect(splits).toBeGreaterThan(2);
+  });
+  it("an Avalanche's spray knocks down riders well out to its side", () => {
+    const sim = field(2);
+    const [a, b] = sim.riders;
+    run(sim, 30);
+    a.v = 25;
+    a.item = 'avalanche';
+    a.ammo = 1;
+    sim.useItem(a);
+    const p = sim.projs.find((q) => q.kind === 'avalanche')!;
+    p.vx = 0;
+    b.s = p.s + 60;
+    let hit = false;
+    for (let i = 0; i < 240 && !hit; i++) {
+      // a rider coasting along 2 m beyond the edge of the ball
+      b.x = p.x + p.r + 2;
+      b.v = 5;
+      run(sim, 1);
+      hit = b.crash > 0;
+    }
+    expect(hit).toBe(true);
+  });
   it('a Frost Comet lands on the leader', () => {
     const sim = field(3);
     run(sim, 30);

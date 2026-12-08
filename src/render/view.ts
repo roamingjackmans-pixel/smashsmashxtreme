@@ -1,7 +1,7 @@
 // The one WebGL renderer: draws a Sim (riders, items, effects) with a chase camera, or the Locker showroom.
 import * as THREE from 'three';
 import { riderById } from '../data/riders';
-import type { RState, Sim } from '../game/sim';
+import { AVALANCHE_SPRAY, type RState, type Sim } from '../game/sim';
 import { buildWorld, type WorldBits } from './world';
 import { mat, RiderModel, setEnvMap } from './riderModel';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -598,6 +598,17 @@ export class View {
         m.scale.setScalar(p.r);
         m.rotation.x += 0.15;
         if (Math.random() < 0.7) this.spray.spawn(tmp.x, tmp.y - p.r, tmp.z, (Math.random() - 0.5) * 8, 4 + Math.random() * 4, (Math.random() - 0.5) * 8, 0.8, COL.white);
+        // a wave of snow thrown out to both sides, as wide as it knocks riders down
+        for (let j = 0; j < 4; j++) {
+          const side = j % 2 ? 1 : -1;
+          const out = p.r * 0.7 + Math.random() * (p.r * 0.3 + AVALANCHE_SPRAY);
+          const sx = p.x + side * out;
+          T.world(p.s + (Math.random() - 0.4) * p.r, sx, T.groundY(p.s, sx) + 0.2 + Math.random() * 1.2, tmp);
+          // fly outward across the hill (the course's sideways direction at this point)
+          const yaw = T.yawAt(p.s);
+          const k = side * (3 + Math.random() * 5);
+          this.spray.spawn(tmp.x, tmp.y, tmp.z, -Math.cos(yaw) * k + (Math.random() - 0.5) * 2, 3 + Math.random() * 6, Math.sin(yaw) * k + (Math.random() - 0.5) * 2, 0.6 + Math.random() * 0.4, COL.white);
+        }
       } else if (p.kind === 'yeti') {
         // leaps in from the side
         const k = Math.max(0, Math.min(1, 1 - p.ttl / 1.6));

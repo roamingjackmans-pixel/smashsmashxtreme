@@ -27,20 +27,20 @@ export const noInput = (): Input => ({ steer: 0, up: 0, jump: false, grabs: 0, b
 
 export type ItemKind = 'snowball' | 'mine' | 'avalanche' | 'yeti' | 'rocket' | 'shield' | 'blizzard' | 'rampage' | 'comet' | 'penguins' | 'moon' | 'portal' | 'decoy' | 'magnet';
 export const ITEM_INFO: Record<ItemKind, { name: string; icon: string; tip: string }> = {
-  snowball: { name: 'Snowball x3', icon: '❄️', tip: 'Fires forward and homes in a little' },
-  mine: { name: 'Ice Patch', icon: '🧊', tip: 'Drops behind you' },
-  avalanche: { name: 'Avalanche', icon: '⛄', tip: 'A giant snowball rolls down the whole course' },
-  yeti: { name: 'Yeti Call', icon: '🦍', tip: 'A yeti jumps the leader' },
-  rocket: { name: 'Rocket', icon: '🚀', tip: 'A huge burst of speed' },
-  shield: { name: 'Bubble', icon: '🫧', tip: 'Blocks the next hit' },
-  blizzard: { name: 'Blizzard', icon: '🌨️', tip: 'Whites out and slows everyone ahead' },
-  rampage: { name: 'Yeti Rampage', icon: '🦶', tip: 'Last place only: become a giant yeti and flatten everyone at 150 km/h' },
-  comet: { name: 'Frost Comet', icon: '☄️', tip: 'Arcs over everyone and lands on whoever is in 1st' },
-  penguins: { name: 'Penguin Parade', icon: '🐧', tip: 'A line of penguins waddles across the trail ahead' },
-  moon: { name: 'Moon Boots', icon: '🌙', tip: 'Low gravity: huge air for a while' },
-  portal: { name: 'Snow Portal', icon: '🌀', tip: 'Last place only: swap places with a random rider ahead of you' },
-  decoy: { name: 'Decoy Gem', icon: '🎁', tip: 'Leaders only: a fake mystery gem dropped behind you' },
-  magnet: { name: 'Snow Magnet', icon: '🧲', tip: 'Drags you up to the rider ahead' },
+  snowball: { name: 'Snowball x3', icon: 'â„ï¸', tip: 'Fires forward and homes in a little' },
+  mine: { name: 'Ice Patch', icon: 'ðŸ§Š', tip: 'Drops behind you' },
+  avalanche: { name: 'Avalanche', icon: 'â›„', tip: 'A giant snowball rolls down the whole course' },
+  yeti: { name: 'Yeti Call', icon: 'ðŸ¦', tip: 'A yeti jumps the leader' },
+  rocket: { name: 'Rocket', icon: 'ðŸš€', tip: 'A huge burst of speed' },
+  shield: { name: 'Bubble', icon: 'ðŸ«§', tip: 'Blocks the next hit' },
+  blizzard: { name: 'Blizzard', icon: 'ðŸŒ¨ï¸', tip: 'Whites out and slows everyone ahead' },
+  rampage: { name: 'Yeti Rampage', icon: 'ðŸ¦¶', tip: 'Last place only: become a giant yeti and flatten everyone at 150 km/h' },
+  comet: { name: 'Frost Comet', icon: 'â˜„ï¸', tip: 'Arcs over everyone and lands on whoever is in 1st' },
+  penguins: { name: 'Penguin Parade', icon: 'ðŸ§', tip: 'A line of penguins waddles across the trail ahead' },
+  moon: { name: 'Moon Boots', icon: 'ðŸŒ™', tip: 'Low gravity: huge air for a while' },
+  portal: { name: 'Snow Portal', icon: 'ðŸŒ€', tip: 'Last place only: swap places with a random rider ahead of you' },
+  decoy: { name: 'Decoy Gem', icon: 'ðŸŽ', tip: 'Leaders only: a fake mystery gem dropped behind you' },
+  magnet: { name: 'Snow Magnet', icon: 'ðŸ§²', tip: 'Drags you up to the rider ahead' },
 };
 
 export interface RState {
@@ -169,6 +169,8 @@ export interface Proj {
   ttl: number;
   r: number;
   target: number;
+  /** an avalanche at a split: which of the two trails it took (0 left, 1 right) */
+  lane?: number;
 }
 
 export type SimEvent =
@@ -206,6 +208,8 @@ export interface Entrant {
 }
 
 const G_AIR = 15;
+/** how far (metres) past its sides an avalanche's spray knocks riders down (the view draws the spray this wide) */
+export const AVALANCHE_SPRAY = 2.5;
 
 /**
  * Spin and flip speeds (radians a second) for a chambered jump; an unchambered one gets half. A starting rider with
@@ -1289,12 +1293,29 @@ export class Sim {
         // it gathers speed as it rolls, so even a boosting rider can't ride alongside it for long
         p.v = Math.min(60, p.v + 2.5 * dt);
         p.s += p.v * dt;
-        p.x += p.vx * dt;
-        const w = T.wAt(p.s);
-        if (Math.abs(p.x) > w - p.r) {
-          p.x = Math.sign(p.x) * (w - p.r);
-          p.vx = -p.vx;
+        // where the trail splits it picks one side (the one it is nearer as the split comes up) and rolls down that
+        // trail, never up the ridge between them
+        const here = T.lanes(p.s);
+        const ls = here.length === 2 ? here : T.lanes(p.s + 60);
+        let lo: number;
+        let hi: number;
+        if (ls.length === 2) {
+          p.lane ??= Math.abs(p.x - (ls[0][0] + ls[0][1]) / 2) <= Math.abs(p.x - (ls[1][0] + ls[1][1]) / 2) ? 0 : 1;
+          [lo, hi] = ls[p.lane];
+        } else {
+          p.lane = undefined;
+          const w = T.wAt(p.s);
+          [lo, hi] = [-w, w];
         }
+        const m = Math.min(p.r, (hi - lo) / 2);
+        // outside its stretch (a split opening up ahead): roll over into it; inside, bounce between its edges
+        if (p.x < lo + m) {
+          p.x = Math.min(lo + m, p.x + 30 * dt);
+          p.vx = Math.abs(p.vx);
+        } else if (p.x > hi - m) {
+          p.x = Math.max(hi - m, p.x - 30 * dt);
+          p.vx = -Math.abs(p.vx);
+        } else p.x = Math.max(lo + m, Math.min(hi - m, p.x + p.vx * dt));
         p.r = Math.min(4.5, p.r + dt * 0.25);
         p.y = T.groundY(p.s, p.x) + p.r;
       } else if (p.kind === 'comet') {
@@ -1355,7 +1376,9 @@ export class Sim {
         const ds = Math.abs(o.s - p.s);
         const dx = Math.abs(o.x - p.x);
         const reach = p.r + 0.7;
-        if (ds < reach && dx < reach && Math.abs(o.y + 1 - p.y) < p.r + 1.6) {
+        // an avalanche's spray reaches well out to its sides
+        const side = p.kind === 'avalanche' ? reach + AVALANCHE_SPRAY : reach;
+        if (ds < reach && dx < side && Math.abs(o.y + 1 - p.y) < p.r + 1.6) {
           const blocked = o.shield > 0;
           const by: ItemKind = p.kind === 'penguin' ? 'penguins' : (p.kind as ItemKind);
           this.applyHit(o, by, null);
