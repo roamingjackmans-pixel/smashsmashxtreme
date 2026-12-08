@@ -433,7 +433,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   for (let i = 0; i < T.n; i += 4) reach = Math.max(reach, Math.hypot(T.px[i] - cx, T.pz[i] - cz));
   /** true if a peak of this radius at (x, z) keeps well clear of every part of the course */
   const clear = (x: number, z: number, rad: number) => {
-    for (let i = 0; i < T.n; i += 4) if (Math.hypot(T.px[i] - x, T.pz[i] - z) < rad * 1.1 + T.w[i] + 250) return false;
+    for (let i = 0; i < T.n; i += 4) if (Math.hypot(T.px[i] - x, T.pz[i] - z) < rad * 1.1 + T.w[i] + 700) return false;
     return true;
   };
   const mtnMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, fog: false });
@@ -444,7 +444,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     const h = 420 + R() * 560;
     const rx = 300 + R() * 280;
     const rz = 300 + R() * 280;
-    let d = reach + Math.max(rx, rz) + 300 + R() * 400;
+    let d = reach + Math.max(rx, rz) + 750 + R() * 450;
     for (let k = 0; k < 20 && !clear(cx + Math.sin(a) * d, cz + Math.cos(a) * d, Math.max(rx, rz)); k++) d += 150;
     m.scale.set(rx, h, rz);
     m.position.set(cx + Math.sin(a) * d, cy - 280 + h / 2, cz + Math.cos(a) * d);
@@ -823,7 +823,7 @@ function peakGeometry(seed: number, theme: Theme): THREE.BufferGeometry {
     const y = p.getY(i);
     const flat = nrm.getY(i);
     const snowy = y > 0.15 || flat > 0.62 ? 1 : y > -0.15 && flat > 0.45 ? 0.6 : 0.08;
-    C.copy(rockC).lerp(snowC, snowy).lerp(air, 0.28);
+    C.copy(rockC).lerp(snowC, snowy).lerp(air, 0.45);
     cols.push(C.r, C.g, C.b);
   }
   g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
