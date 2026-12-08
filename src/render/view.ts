@@ -267,7 +267,7 @@ export class View {
       m.root.position.set(tmp.x, tmp.y, tmp.z);
       // riders far away are lost in the fog anyway; one right in front of the lens hides the player
       const d2 = camP.distanceToSquared(m.root.position);
-      const show = i === this.follow || this.attract || (d2 > 6 && d2 < 260 * 260);
+      const show = i === this.follow || this.attract || (d2 > 16 && d2 < 260 * 260);
       m.root.visible = show;
       rv.shadow.visible = show;
       if (!show) return;

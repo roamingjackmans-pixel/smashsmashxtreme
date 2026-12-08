@@ -288,11 +288,11 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   if (gemPos.length) {
     const gemGeo = new THREE.OctahedronGeometry(0.95, 0);
     gemGeo.scale(1, 1.25, 1);
-    gems = new THREE.InstancedMesh(gemGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.25, flatShading: true, transparent: true, opacity: 0.9 }), gemPos.length);
+    gems = new THREE.InstancedMesh(gemGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x222222, flatShading: true, transparent: true, opacity: 0.92 }), gemPos.length);
     const c = new THREE.Color();
     gemPos.forEach((p, i) => {
       gems!.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y, p.z));
-      gems!.setColorAt(i, c.setHSL((i * 0.13) % 1, 0.9, 0.6));
+      gems!.setColorAt(i, c.setHSL((i * 0.13) % 1, 1, 0.55));
     });
     gems.computeBoundingSphere();
     group.add(gems);
