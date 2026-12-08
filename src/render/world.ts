@@ -43,40 +43,53 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   const animated: ((t: number) => void)[] = [];
   const R = rng(T.course.seed + 7);
 
-  // ---------------------------------------------------------------- the snow, in 100 m chunks
-  const cols = [-60, -36, -22, -13, -7.5, -4, -2.2, -0.8];
-  const inner = 12;
+  // ---------------------------------------------------------------- the snow, in 80 m chunks: smooth, textured, with
+  // rock showing through on the steep ridge sides and the outer slopes
+  const cols = [-70, -48, -32, -21, -13.5, -8.5, -5, -3, -1.6, -0.6];
+  const inner = 30;
   const snow = new THREE.Color(theme.snow);
   const shade = new THREE.Color(theme.snowShade);
   const ground = new THREE.Color(theme.ground);
-  const snowMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const rock = new THREE.Color(theme.decor === 'lava' ? 0x3a2a2c : theme.decor === 'ice' ? 0x3c4a78 : 0x6b6560);
+  const snowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, map: snowTexture(), normalMap: snowNormal(), normalScale: new THREE.Vector2(0.12, 0.12) });
+  const noise = (a: number, b: number) => Math.sin(a * 0.13 + b * 0.71) * 0.5 + Math.sin(a * 0.37 - b * 0.23) * 0.3 + Math.sin(a * 0.91 + b * 1.37) * 0.2;
   const CH = 40;
   for (let i0 = 0; i0 < T.n - 1; i0 += CH) {
     const i1 = Math.min(T.n - 1, i0 + CH);
     const pos: number[] = [];
     const col: number[] = [];
+    const uv: number[] = [];
     const idx: number[] = [];
     let nc = 0;
     for (let i = i0; i <= i1; i++) {
       const s = i * DS;
       const w = T.w[i];
+      const I = T.isl[i];
+      const ic = T.islC[i];
       const xs: number[] = [];
       for (const c of cols) xs.push(-w + c);
       for (let k = 0; k <= inner; k++) xs.push(-w + (2 * w * k) / inner);
       for (let k = cols.length - 1; k >= 0; k--) xs.push(w - cols[k]);
       nc = xs.length;
       xs.forEach((x, k) => {
-        T.world(s, x, T.baseY(s, x), tmp);
-        // roughen the outer slopes so they read as terrain
         const outer = Math.abs(x) > w + 3;
-        const jitter = outer ? (Math.sin(i * 1.7 + k * 3.1) + Math.cos(i * 0.9 + k * 1.3)) * (Math.abs(x) - w) * 0.05 : 0;
-        pos.push(tmp.x, tmp.y + jitter, tmp.z);
-        if (outer) C.copy(ground).lerp(shade, 0.15 + 0.2 * Math.sin(i * 0.5 + k));
-        else {
-          // groomed corduroy: alternating lanes, with darker tracks worn in the middle
-          const lane = k % 2 === 0 ? 0.1 : 0.02;
-          const worn = Math.abs(x) < w * 0.5 ? 0.06 * (0.5 + 0.5 * Math.sin(i * 0.21 + k * 0.7)) : 0;
-          C.copy(snow).lerp(shade, Math.abs(x) > w - 3 ? 0.45 : lane + worn);
+        const n1 = noise(s, x);
+        // the outer slopes are rough terrain; the course itself only has a whisper of texture
+        const jitter = outer ? n1 * (Math.abs(x) - w) * 0.09 : n1 * 0.04;
+        T.world(s, x, T.baseY(s, x) + jitter, tmp);
+        pos.push(tmp.x, tmp.y, tmp.z);
+        uv.push(tmp.x / 16, tmp.z / 16);
+        const d = I > 0 ? Math.abs(x - ic) / I : 9;
+        if (d < 1) {
+          // the ridge: snowy top, rocky streaks down its steep sides
+          const steep = Math.sin(Math.min(1, d) * Math.PI);
+          C.copy(snow).lerp(rock, Math.max(0, steep * (0.55 + 0.45 * n1)) * 0.85);
+        } else if (outer) {
+          C.copy(ground).lerp(shade, 0.25 + 0.2 * n1);
+          if (n1 > 0.45 && Math.abs(x) > w + 10) C.lerp(rock, Math.min(1, (n1 - 0.45) * 3));
+        } else {
+          const edge = Math.abs(x) > w - 3 ? 0.4 : 0;
+          C.copy(snow).lerp(shade, edge + 0.08 + 0.06 * n1);
         }
         col.push(C.r, C.g, C.b);
       });
@@ -93,9 +106,11 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, snowMat);
+    m.receiveShadow = true;
     group.add(m);
   }
 
@@ -195,7 +210,10 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })));
+    const rm = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }));
+    rm.receiveShadow = true;
+    rm.castShadow = true;
+    group.add(rm);
     if (flags.length) {
       const fm = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 1.6, 4), mat(theme.accent, 0.5), flags.length);
       flags.forEach((m, i) => fm.setMatrixAt(i, m));
@@ -355,6 +373,15 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
       mats4.push(m);
     }
   }
+  // trees (or crystals, or spires) up on the ridges between trails
+  for (let s2 = 0; s2 < T.length; s2 += 4) {
+    const { c, I } = T.ridge(s2);
+    if (I < 4 || R() < 0.45) continue;
+    const x = c + (R() - 0.5) * I * 0.9;
+    T.world(s2, x, T.baseY(s2, x), tmp);
+    const sc = 0.8 + R() * 0.9;
+    mats4.push(new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y - 0.3, tmp.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R() * 6.28, 0)), theme.decor === 'ice' ? new THREE.Vector3(sc * 0.6, sc * 2.6, sc * 0.6) : new THREE.Vector3(sc, sc, sc)));
+  }
   const inst = new THREE.InstancedMesh(decorGeo, decorMat, mats4.length);
   mats4.forEach((m, i) => inst.setMatrixAt(i, m));
   inst.computeBoundingSphere();
@@ -390,48 +417,112 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     void lavaMat;
   }
 
-  // ---------------------------------------------------------------- mountains far away
-  const mtnGeo = new THREE.ConeGeometry(1, 1, 7, 3);
-  {
-    const p = mtnGeo.attributes.position;
-    const cols2: number[] = [];
-    const top = new THREE.Color(theme.snow);
-    const rock = new THREE.Color(theme.decor === 'lava' ? 0x3a2228 : theme.decor === 'ice' ? 0x2a3866 : 0x56657a);
-    for (let i = 0; i < p.count; i++) {
-      const y = p.getY(i);
-      if (y < 0.45 && y > -0.45) p.setXYZ(i, p.getX(i) * (0.9 + Math.sin(i * 7.1) * 0.12), y, p.getZ(i) * (0.9 + Math.cos(i * 3.3) * 0.12));
-      C.copy(rock).lerp(top, y > 0.1 ? 1 : 0.15);
-      cols2.push(C.r, C.g, C.b);
-    }
-    mtnGeo.setAttribute('color', new THREE.Float32BufferAttribute(cols2, 3));
-    mtnGeo.computeVertexNormals();
-  }
-  const mtnMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, fog: false });
+  // ---------------------------------------------------------------- mountains far away: craggy peaks with snow caps
   const mid = Math.floor(T.n / 2);
   const cx = T.px[mid];
   const cz = T.pz[mid];
   const cy = T.py[mid];
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + R() * 0.2;
-    const d = 1100 + R() * 500;
-    const m = new THREE.Mesh(mtnGeo, mtnMat);
-    const h = 380 + R() * 520;
-    m.scale.set(260 + R() * 260, h, 260 + R() * 260);
-    m.position.set(cx + Math.sin(a) * d, cy - 260 + h / 2, cz + Math.cos(a) * d);
+  const mtnMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, fog: false });
+  const peaks = [0, 1, 2].map((v) => peakGeometry(T.course.seed * 13 + v, theme));
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2 + R() * 0.2;
+    const d = 1100 + R() * 520;
+    const m = new THREE.Mesh(peaks[i % 3], mtnMat);
+    const h = 420 + R() * 560;
+    m.scale.set(300 + R() * 280, h, 300 + R() * 280);
+    m.position.set(cx + Math.sin(a) * d, cy - 280 + h / 2, cz + Math.cos(a) * d);
     m.rotation.y = R() * 6;
     group.add(m);
   }
   if (theme.decor === 'lava') {
-    // the volcano, smoking
-    const v = new THREE.Mesh(new THREE.CylinderGeometry(60, 420, 700, 9, 1, true), mat(0x2a1414));
-    const top = T.n - 1;
-    v.position.set(T.px[0] - Math.sin(T.yaw[0]) * 900, T.py[0] + 120, T.pz[0] - Math.cos(T.yaw[0]) * 900);
-    group.add(v);
-    const glow = new THREE.Mesh(new THREE.CircleGeometry(60, 9), new THREE.MeshBasicMaterial({ color: 0xff6a00, fog: false }));
-    glow.rotation.x = -Math.PI / 2;
-    glow.position.copy(v.position).add(new THREE.Vector3(0, 351, 0));
+    // the volcano: a dark peak far off to one side of the course, its crater glowing
+    const side = T.course.seed % 2 ? 1 : -1;
+    const vx = cx + Math.cos(T.yaw[mid]) * 1850 * side;
+    const vz = cz - Math.sin(T.yaw[mid]) * 1850 * side;
+    const vol = new THREE.Mesh(peakGeometry(4242, { ...theme, snow: 0x4a2a2a }), mtnMat);
+    vol.scale.set(430, 760, 430);
+    vol.position.set(vx, cy - 280 + 380, vz);
+    group.add(vol);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTexture(), color: 0xff5a10, transparent: true, opacity: 0.9, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.position.set(vx, cy - 280 + 760, vz);
+    glow.scale.set(420, 190, 1);
     group.add(glow);
-    void top;
+    animated.push((t) => (glow.material.opacity = 0.75 + Math.sin(t * 1.7) * 0.15));
+  }
+
+  // ---------------------------------------------------------------- rock outcrops: along the edges and on the ridges
+  {
+    const variants = [0, 1, 2].map((v) => rockGeometry(T.course.seed + v * 31, theme));
+    const lists: THREE.Matrix4[][] = [[], [], []];
+    const o = new THREE.Object3D();
+    const place = (s: number, x: number, sc: number, sink: number) => {
+      T.world(s, x, T.baseY(s, x) - sc * sink, tmp);
+      o.position.set(tmp.x, tmp.y, tmp.z);
+      o.rotation.set((R() - 0.5) * 0.4, R() * 6.28, (R() - 0.5) * 0.4);
+      o.scale.set(sc * (0.8 + R() * 0.6), sc * (0.5 + R() * 0.5), sc * (0.8 + R() * 0.6));
+      o.updateMatrix();
+      lists[Math.floor(R() * 3)].push(o.matrix.clone());
+    };
+    for (let s = 0; s < T.length + 60; s += 9) {
+      const w = T.wAt(s);
+      for (const side of [-1, 1]) if (R() < 0.45) place(s + R() * 8, side * (w + 3.5 + R() * 26), 1.2 + R() * 3.2, 0.35);
+      const { c, I } = T.ridge(s);
+      if (I > 3) {
+        place(s + R() * 8, c + (R() - 0.5) * I * 1.1, 1.5 + R() * Math.min(4, I * 0.35), 0.3);
+        if (R() < 0.5) place(s + R() * 8, c + (R() - 0.5) * I * 0.6, 2 + R() * 3, 0.25);
+      }
+    }
+    variants.forEach((g, v) => {
+      if (!lists[v].length) return;
+      const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), lists[v].length);
+      lists[v].forEach((m, i) => im.setMatrixAt(i, m));
+      im.computeBoundingSphere();
+      // they take shadows but do not cast them (an instanced mesh would redraw the whole course into the shadow map)
+      im.receiveShadow = true;
+      group.add(im);
+    });
+  }
+
+  // ---------------------------------------------------------------- banner flags on tall poles along the course
+  {
+    const poleGeo = new THREE.CylinderGeometry(0.06, 0.08, 7, 6);
+    const flagGeo = new THREE.PlaneGeometry(1.1, 3.6, 1, 6);
+    flagGeo.translate(0.58, -1.8, 0);
+    const flagMat = new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: 0.15, side: THREE.DoubleSide, roughness: 0.7 });
+    const poles: THREE.Matrix4[] = [];
+    const flags: { p: THREE.Vector3; yaw: number }[] = [];
+    for (let s = 60; s < T.length; s += 55 + R() * 40) {
+      for (const side of [-1, 1]) {
+        if (R() < 0.35) continue;
+        const x = side * (T.wAt(s) + 1.2);
+        T.world(s, x, T.baseY(s, x), tmp);
+        poles.push(new THREE.Matrix4().makeTranslation(tmp.x, tmp.y + 3.5, tmp.z));
+        flags.push({ p: new THREE.Vector3(tmp.x, tmp.y + 6.8, tmp.z), yaw: T.yawAt(s) + (side > 0 ? Math.PI / 2 : -Math.PI / 2) });
+      }
+    }
+    const pm = new THREE.InstancedMesh(poleGeo, mat(0x3a3a3a), poles.length);
+    poles.forEach((m, i) => pm.setMatrixAt(i, m));
+    pm.computeBoundingSphere();
+    group.add(pm);
+    const fm = new THREE.InstancedMesh(flagGeo, flagMat, flags.length);
+    const q = new THREE.Quaternion();
+    const one = new THREE.Vector3(1, 1, 1);
+    const e = new THREE.Euler();
+    const M = new THREE.Matrix4();
+    const sway = (t: number) => {
+      flags.forEach((f, i) => fm.setMatrixAt(i, M.compose(f.p, q.setFromEuler(e.set(0, f.yaw + Math.sin(t * 2.2 + i) * 0.25, 0)), one)));
+      fm.instanceMatrix.needsUpdate = true;
+    };
+    sway(0);
+    fm.computeBoundingSphere();
+    group.add(fm);
+    let last = 0;
+    animated.push((t) => {
+      if (t - last > 1 / 30) {
+        last = t;
+        sway(t);
+      }
+    });
   }
 
   // ---------------------------------------------------------------- gates and banners
@@ -487,6 +578,26 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
   sun.position.copy(sunDir).multiplyScalar(1500);
   sun.lookAt(0, 0, 0);
   skyGroup.add(sun);
+  // clouds: soft drifting puffs around the horizon
+  {
+    const tex = cloudTexture();
+    const tint = theme.decor === 'lava' ? 0xffb08a : theme.decor === 'ice' ? 0x56679e : 0xffffff;
+    const clouds: THREE.Sprite[] = [];
+    for (let i = 0; i < 34; i++) {
+      const a = R() * Math.PI * 2;
+      const el = 0.08 + R() * 0.32;
+      const m = new THREE.SpriteMaterial({ map: tex, color: tint, transparent: true, opacity: (theme.decor === 'ice' ? 0.35 : 0.8) * (0.6 + R() * 0.4), depthWrite: false, fog: false });
+      const sp = new THREE.Sprite(m);
+      const d = 1350;
+      sp.position.set(Math.sin(a) * d * Math.cos(el), Math.sin(el) * d, Math.cos(a) * d * Math.cos(el));
+      const sc = 380 + R() * 620;
+      sp.scale.set(sc * 1.8, sc * 0.7, 1);
+      sp.renderOrder = -9;
+      skyGroup.add(sp);
+      clouds.push(sp);
+    }
+    animated.push((t) => clouds.forEach((c, i) => (c.material.rotation = Math.sin(t * 0.02 + i) * 0.02)));
+  }
   if (theme.stars) {
     const sp: number[] = [];
     for (let i = 0; i < 900; i++) {
@@ -571,5 +682,155 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
+  return g;
+}
+
+/** a soft cloud: a cluster of fuzzy blobs */
+let cloudTex: THREE.Texture | null = null;
+function cloudTexture(): THREE.Texture {
+  if (cloudTex) return cloudTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  const R = rng(5);
+  for (let i = 0; i < 46; i++) {
+    const x = 70 + R() * 372;
+    const y = 90 + R() * 90 - Math.abs(x - 256) * 0.15;
+    const r = 30 + R() * 70;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    const shade = 235 + Math.floor(R() * 20);
+    gr.addColorStop(0, 'rgba(' + shade + ',' + shade + ',' + (shade + 5) + ',0.55)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 512, 256);
+  }
+  cloudTex = new THREE.CanvasTexture(c);
+  cloudTex.colorSpace = THREE.SRGBColorSpace;
+  return cloudTex;
+}
+
+/** a fine snow surface: soft speckle and wind ripples, tiling */
+let snowTex: THREE.Texture | null = null;
+function snowTexture(): THREE.Texture {
+  if (snowTex) return snowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#f4f7fb';
+  g.fillRect(0, 0, 256, 256);
+  const R = rng(99);
+  for (let i = 0; i < 2600; i++) {
+    const v = 225 + Math.floor(R() * 30);
+    g.fillStyle = 'rgba(' + (v - 8) + ',' + (v - 3) + ',' + (v + 10) + ',0.5)';
+    g.fillRect(R() * 256, R() * 256, 1 + R() * 2, 1 + R() * 2);
+  }
+  g.strokeStyle = 'rgba(190,205,230,0.25)';
+  for (let i = 0; i < 40; i++) {
+    g.lineWidth = 1 + R() * 2;
+    g.beginPath();
+    const y = R() * 256;
+    g.moveTo(0, y);
+    for (let x = 0; x <= 256; x += 16) g.lineTo(x, y + Math.sin(x * 0.05 + i) * 4);
+    g.stroke();
+  }
+  snowTex = new THREE.CanvasTexture(c);
+  snowTex.wrapS = snowTex.wrapT = THREE.RepeatWrapping;
+  snowTex.colorSpace = THREE.SRGBColorSpace;
+  snowTex.anisotropy = 8;
+  return snowTex;
+}
+/** bumps for the snow's lighting (wind ripples), as a normal map */
+let snowNorm: THREE.Texture | null = null;
+function snowNormal(): THREE.Texture {
+  if (snowNorm) return snowNorm;
+  const N = 128;
+  const h = new Float32Array(N * N);
+  const R = rng(7);
+  const waves = Array.from({ length: 6 }, () => ({ a: R() * 6.28, f: 2 + R() * 6, p: R() * 6.28, k: 0.3 + R() * 0.7 }));
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      let v = 0;
+      for (const w of waves) v += Math.sin(((x * Math.cos(w.a) + y * Math.sin(w.a)) / N) * 6.283 * w.f + w.p) * w.k;
+      h[y * N + x] = v + (R() - 0.5) * 0.8;
+    }
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const dx = h[y * N + ((x + 1) % N)] - h[y * N + ((x + N - 1) % N)];
+      const dy = h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x];
+      const nx = -dx * 0.25;
+      const ny = -dy * 0.25;
+      const l = Math.hypot(nx, ny, 1);
+      const i = (y * N + x) * 4;
+      data[i] = Math.round((nx / l * 0.5 + 0.5) * 255);
+      data[i + 1] = Math.round((ny / l * 0.5 + 0.5) * 255);
+      data[i + 2] = Math.round((1 / l * 0.5 + 0.5) * 255);
+      data[i + 3] = 255;
+    }
+  snowNorm = new THREE.DataTexture(data, N, N);
+  snowNorm.wrapS = snowNorm.wrapT = THREE.RepeatWrapping;
+  snowNorm.needsUpdate = true;
+  return snowNorm;
+}
+
+/** a craggy mountain: a cone pushed about by ridged noise, snow on the top and on the gentler faces */
+function peakGeometry(seed: number, theme: Theme): THREE.BufferGeometry {
+  const R = rng(seed);
+  const g = new THREE.ConeGeometry(1, 1, 28, 16);
+  const p = g.attributes.position;
+  const ph = [R() * 6, R() * 6, R() * 6];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    if (y > 0.499) continue;
+    const a = Math.atan2(z, x);
+    const ridge = Math.abs(Math.sin(a * 3 + ph[0])) * 0.22 + Math.abs(Math.sin(a * 7 + ph[1] + y * 4)) * 0.1 + Math.sin(a * 13 + ph[2] + y * 9) * 0.04;
+    const k = 0.78 + ridge;
+    p.setXYZ(i, x * k, y + Math.sin(a * 5 + ph[1]) * 0.03 * (0.5 - y), z * k);
+  }
+  g.computeVertexNormals();
+  const nrm = g.attributes.normal;
+  const snowC = new THREE.Color(theme.snow);
+  const rockC = new THREE.Color(theme.decor === 'lava' ? 0x3a2228 : theme.decor === 'ice' ? 0x24315e : 0x4d5868);
+  const air = new THREE.Color(theme.fog);
+  const cols: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    const flat = nrm.getY(i);
+    const snowy = y > 0.15 || flat > 0.62 ? 1 : y > -0.15 && flat > 0.45 ? 0.6 : 0.08;
+    C.copy(rockC).lerp(snowC, snowy).lerp(air, 0.28);
+    cols.push(C.r, C.g, C.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  return g;
+}
+
+/** a boulder: a lumpy ball, sunk into the snow, with snow lying on its top */
+function rockGeometry(seed: number, theme: Theme): THREE.BufferGeometry {
+  const R = rng(seed);
+  const g = new THREE.IcosahedronGeometry(1, 1);
+  const p = g.attributes.position;
+  const f = [R() * 3 + 1, R() * 3 + 2, R() * 6];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const k = 1 + Math.sin(x * f[0] + f[2]) * 0.18 + Math.sin(z * f[1] + y * 2) * 0.14 + Math.sin((x + y + z) * 5) * 0.05;
+    p.setXYZ(i, x * k, y * k * (y > 0 ? 0.85 : 1), z * k);
+  }
+  g.computeVertexNormals();
+  const nrm = g.attributes.normal;
+  const rockC = new THREE.Color(theme.decor === 'lava' ? 0x2e2022 : theme.decor === 'ice' ? 0x37476e : 0x5e5853);
+  const snowC = new THREE.Color(theme.snow);
+  const cols: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    const up = nrm.getY(i);
+    C.copy(rockC).multiplyScalar(0.85 + Math.sin(i * 1.7) * 0.15);
+    if (up > 0.55) C.lerp(snowC, Math.min(1, (up - 0.55) * 4));
+    cols.push(C.r, C.g, C.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
   return g;
 }

@@ -9,10 +9,11 @@ import * as THREE from 'three';
 import { gearById } from '../data/gear';
 import type { Rider, Uber } from '../data/riders';
 
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+
 const box = new THREE.BoxGeometry(1, 1, 1);
-const ball = new THREE.IcosahedronGeometry(1, 1);
-const cyl = new THREE.CylinderGeometry(1, 1, 1, 8);
 const mats = new Map<string, THREE.Material>();
+/** a flat-shaded colour (used by the world's props) */
 export function mat(color: number, emissive = 0): THREE.MeshLambertMaterial {
   const k = `${color}:${emissive}`;
   let m = mats.get(k) as THREE.MeshLambertMaterial | undefined;
@@ -22,17 +23,186 @@ export function mat(color: number, emissive = 0): THREE.MeshLambertMaterial {
   }
   return m;
 }
-function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0, emissive = 0): THREE.Mesh {
-  const m = new THREE.Mesh(geo, mat(color, emissive));
-  m.scale.set(sx, sy, sz);
-  m.position.set(x, y, z);
+
+// ------------------------------------------------------------------ smooth parts for the riders
+const geos = new Map<string, THREE.BufferGeometry>();
+function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let g = geos.get(key);
+  if (!g) {
+    g = make();
+    geos.set(key, g);
+  }
+  return g;
+}
+const capsule = (r: number, len: number) => cached(`c${r.toFixed(3)}:${len.toFixed(3)}`, () => new THREE.CapsuleGeometry(r, Math.max(0.01, len), 5, 12));
+const rbox = (w: number, h: number, d: number, rad: number) => cached(`b${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}:${rad}`, () => new RoundedBoxGeometry(w, h, d, 3, Math.min(rad, w / 2.01, h / 2.01, d / 2.01)));
+const sphere = (r: number) => cached(`s${r.toFixed(3)}`, () => new THREE.SphereGeometry(r, 22, 16));
+const cylinder = (r0: number, r1: number, h: number, open = false) => cached(`y${r0}:${r1}:${h}:${open}`, () => new THREE.CylinderGeometry(r0, r1, h, 18, 1, open));
+
+const smats = new Map<string, THREE.Material>();
+function smat(color: number, o: { map?: THREE.Texture; rough?: number; metal?: number; glow?: number; key?: string } = {}): THREE.MeshStandardMaterial {
+  const k = `${color}:${o.key ?? ''}:${o.rough ?? 0.75}:${o.metal ?? 0}:${o.glow ?? 0}`;
+  let m = smats.get(k) as THREE.MeshStandardMaterial | undefined;
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: o.map ? 0xffffff : color, map: o.map ?? null, roughness: o.rough ?? 0.75, metalness: o.metal ?? 0, emissive: o.glow ? color : 0, emissiveIntensity: o.glow ?? 0 });
+    smats.set(k, m);
+  }
   return m;
 }
-function limb(color: number, len: number, thick: number): { g: THREE.Group; m: THREE.Mesh } {
+function mesh(geo: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  return m;
+}
+/** a pivot group with a rounded limb hanging below it */
+function limb(material: THREE.Material, len: number, r: number): THREE.Group {
   const g = new THREE.Group();
-  const m = part(box, color, thick, len, thick, 0, -len / 2, 0);
-  g.add(m);
-  return { g, m };
+  g.add(mesh(capsule(r, len - r * 0.9), material, 0, -len / 2, 0));
+  return g;
+}
+
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+const texs = new Map<string, THREE.Texture>();
+function canvasTex(key: string, w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.Texture {
+  let t = texs.get(key);
+  if (!t) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    draw(c.getContext('2d')!);
+    t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    texs.set(key, t);
+  }
+  return t;
+}
+function shadeHex(c: number, k: number): string {
+  const col = new THREE.Color(c).multiplyScalar(k);
+  return '#' + col.getHexString();
+}
+/** a printed jacket: each rider has their own kind of print, in their outfit's colours */
+function jacketTex(id: string, jacket: number, accent: number): THREE.Texture {
+  const style = [...id].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 5;
+  return canvasTex(`j:${id}:${jacket}:${accent}`, 128, 128, (g) => {
+    let seed = jacket % 9973;
+    const R = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    g.fillStyle = hex(jacket);
+    g.fillRect(0, 0, 128, 128);
+    const light = shadeHex(jacket, 1.25);
+    const dark = shadeHex(jacket, 0.72);
+    if (style === 0) {
+      // shards
+      for (let i = 0; i < 26; i++) {
+        g.fillStyle = [light, dark, hex(accent)][i % 3];
+        g.globalAlpha = i % 3 === 2 ? 0.8 : 0.6;
+        g.beginPath();
+        const x = R() * 128;
+        const y = R() * 128;
+        g.moveTo(x, y);
+        g.lineTo(x + (R() - 0.5) * 50, y + R() * 30);
+        g.lineTo(x + (R() - 0.5) * 50, y - R() * 30);
+        g.fill();
+      }
+    } else if (style === 1) {
+      // diagonal stripes
+      g.globalAlpha = 0.75;
+      for (let i = -128; i < 256; i += 22) {
+        g.fillStyle = i % 44 === 0 ? hex(accent) : light;
+        g.beginPath();
+        g.moveTo(i, 0);
+        g.lineTo(i + 9, 0);
+        g.lineTo(i + 9 - 128, 128);
+        g.lineTo(i - 128, 128);
+        g.fill();
+      }
+    } else if (style === 2) {
+      // chevrons across the chest
+      g.globalAlpha = 0.85;
+      for (let k = 0; k < 3; k++) {
+        g.fillStyle = k === 1 ? hex(accent) : light;
+        g.beginPath();
+        const y = 30 + k * 22;
+        g.moveTo(0, y);
+        g.lineTo(64, y + 22);
+        g.lineTo(128, y);
+        g.lineTo(128, y + 10);
+        g.lineTo(64, y + 32);
+        g.lineTo(0, y + 10);
+        g.fill();
+      }
+    } else if (style === 3) {
+      // camo blobs
+      for (let i = 0; i < 40; i++) {
+        g.fillStyle = [light, dark, hex(accent)][i % 3];
+        g.globalAlpha = i % 3 === 2 ? 0.55 : 0.7;
+        g.beginPath();
+        g.ellipse(R() * 128, R() * 128, 6 + R() * 16, 4 + R() * 10, R() * 3, 0, 6.3);
+        g.fill();
+      }
+    } else {
+      // colour-block panels
+      g.globalAlpha = 0.9;
+      g.fillStyle = hex(accent);
+      g.fillRect(0, 44, 128, 16);
+      g.fillStyle = dark;
+      g.fillRect(0, 96, 128, 32);
+      g.fillStyle = light;
+      g.fillRect(0, 0, 128, 12);
+    }
+    // seams and a zip
+    g.globalAlpha = 0.35;
+    g.strokeStyle = shadeHex(jacket, 0.5);
+    g.lineWidth = 2;
+    for (const x of [32, 96]) {
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, 128);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+  });
+}
+function pantsTex(pants: number): THREE.Texture {
+  return canvasTex(`p:${pants}`, 64, 64, (g) => {
+    g.fillStyle = hex(pants);
+    g.fillRect(0, 0, 64, 64);
+    g.globalAlpha = 0.25;
+    g.strokeStyle = shadeHex(pants, 0.55);
+    for (let y = 6; y < 64; y += 9) {
+      g.beginPath();
+      g.moveTo(0, y);
+      g.quadraticCurveTo(32, y + 4, 64, y);
+      g.stroke();
+    }
+    g.fillStyle = shadeHex(pants, 1.3);
+    g.fillRect(28, 0, 3, 64);
+    g.globalAlpha = 1;
+  });
+}
+function deckTex(color: number, stripe: number, ski: boolean): THREE.Texture {
+  return canvasTex(`d:${color}:${stripe}:${ski}`, ski ? 32 : 64, 256, (g) => {
+    const W = ski ? 32 : 64;
+    const gr = g.createLinearGradient(0, 0, W, 256);
+    gr.addColorStop(0, hex(color));
+    gr.addColorStop(0.55, shadeHex(color, 1.35));
+    gr.addColorStop(1, hex(stripe));
+    g.fillStyle = gr;
+    g.fillRect(0, 0, W, 256);
+    g.globalAlpha = 0.7;
+    for (let i = 0; i < 7; i++) {
+      g.fillStyle = i % 2 ? hex(stripe) : shadeHex(color, 0.7);
+      g.beginPath();
+      const y = 30 + i * 30;
+      g.moveTo(0, y);
+      g.lineTo(W, y - 18);
+      g.lineTo(W, y - 8);
+      g.lineTo(0, y + 10);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+  });
 }
 
 export interface PoseIn {
@@ -165,110 +335,146 @@ export class RiderModel {
     this.spinner.add(this.body, this.boardG);
     this.body.position.y = -0.9;
 
+    const jacketM = smat(of.jacket, { map: jacketTex(rider.id + outfitIdx, of.jacket, of.accent), key: `j${rider.id}${outfitIdx}`, rough: 0.82 });
+    const sleeveM = smat(of.jacket, { rough: 0.82 });
+    const pantsM = smat(of.pants, { map: pantsTex(of.pants), key: `p${of.pants}`, rough: 0.85 });
+    const accentM = smat(of.accent, { rough: 0.6 });
+    const darkM = smat(0x1e1f26, { rough: 0.55 });
+    const skinM = smat(rider.skin, { rough: 0.55 });
+
     // the board or the skis
     const gc = gear?.color ?? 0x666666;
     const gs = gear?.stripe ?? 0xffffff;
     if (this.ski) {
+      const skiM = smat(gc, { map: deckTex(gc, gs, true), key: `s${gc}${gs}`, rough: 0.35 });
       for (const g of [this.skiL, this.skiR]) {
-        g.add(part(box, gc, 0.11, 0.04, 1.75, 0, -0.1, 0.1));
-        g.add(part(box, gs, 0.05, 0.045, 1.2, 0, -0.098, 0.1));
-        const tip = part(box, gc, 0.11, 0.04, 0.18, 0, -0.055, 0.98);
-        tip.rotation.x = -0.6;
+        g.add(mesh(rbox(0.1, 0.035, 1.7, 0.016), skiM, 0, -0.1, 0.08));
+        const tip = mesh(rbox(0.1, 0.035, 0.2, 0.016), skiM, 0, -0.07, 0.98);
+        tip.rotation.x = -0.45;
         g.add(tip);
-        g.add(part(box, 0x222222, 0.13, 0.06, 0.3, 0, -0.06, 0));
+        g.add(mesh(rbox(0.12, 0.06, 0.32, 0.02), darkM, 0, -0.06, 0));
         this.boardG.add(g);
       }
     } else {
-      const b = part(box, gc, 0.32, 0.05, 1.6, 0, -0.11, 0);
-      const st = part(box, gs, 0.12, 0.055, 1.5, 0, -0.105, 0);
-      const n1 = part(box, gc, 0.32, 0.05, 0.2, 0, -0.06, 0.86);
-      n1.rotation.x = -0.45;
-      const n2 = part(box, gc, 0.32, 0.05, 0.2, 0, -0.06, -0.86);
-      n2.rotation.x = 0.45;
-      const bind1 = part(box, 0x222222, 0.3, 0.08, 0.14, 0, -0.06, 0.26);
-      const bind2 = part(box, 0x222222, 0.3, 0.08, 0.14, 0, -0.06, -0.26);
-      this.boardG.add(b, st, n1, n2, bind1, bind2);
+      const deckM = smat(gc, { map: deckTex(gc, gs, false), key: `d${gc}${gs}`, rough: 0.35 });
+      this.boardG.add(mesh(rbox(0.3, 0.045, 1.5, 0.02), deckM, 0, -0.11, 0));
+      for (const end of [1, -1]) {
+        const kick = mesh(rbox(0.3, 0.045, 0.24, 0.02), deckM, 0, -0.075, end * 0.84);
+        kick.rotation.x = -end * 0.32;
+        this.boardG.add(kick);
+        // bindings: base plate and a high-back
+        this.boardG.add(mesh(rbox(0.26, 0.05, 0.16, 0.02), darkM, 0, -0.07, end * 0.26));
+        const hb = mesh(rbox(0.04, 0.16, 0.14, 0.015), accentM, 0.13, -0.0, end * 0.26);
+        this.boardG.add(hb);
+      }
     }
 
     if (!this.ski) this.body.rotation.y = Math.PI / 2;
     this.body.add(this.hips);
     this.hips.position.y = 0.95 * k;
-    const hipW = 0.13 * k;
+    const hipW = 0.12 * k;
     const legX = this.ski ? 0.15 : 0.26;
     this.splay = Math.atan2(legX - hipW, 0.9 * k);
     const mk = (side: number): [THREE.Group, THREE.Group, THREE.Mesh] => {
-      const th = limb(of.pants, 0.46 * k, 0.15 * k);
-      th.g.position.set(side * hipW, 0, 0);
-      const sh = limb(of.pants, 0.46 * k, 0.13 * k);
-      sh.g.position.y = -0.46 * k;
-      const boot = part(box, 0x2a2a2a, 0.16 * k, 0.12, 0.28, 0, -0.46 * k, 0.04);
-      sh.g.add(boot);
-      th.g.add(sh.g);
-      this.hips.add(th.g);
-      return [th.g, sh.g, boot];
+      const th = limb(pantsM, 0.46 * k, 0.088 * k);
+      th.position.set(side * hipW, 0, 0);
+      const sh = limb(pantsM, 0.46 * k, 0.08 * k);
+      sh.position.y = -0.46 * k;
+      // a chunky boot with a coloured sole
+      const boot = mesh(rbox(0.16 * k, 0.15, 0.3, 0.05), darkM, 0, -0.46 * k, 0.04);
+      boot.add(mesh(rbox(0.17 * k, 0.04, 0.32, 0.015), accentM, 0, -0.07, 0));
+      sh.add(boot);
+      th.add(sh);
+      this.hips.add(th);
+      return [th, sh, boot];
     };
     [this.thighL, this.shinL, this.footL] = mk(-1);
     [this.thighR, this.shinR, this.footR] = mk(1);
-    this.hips.add(part(box, of.pants, 0.36 * k, 0.18, 0.22 * k, 0, 0, 0));
+    this.hips.add(mesh(rbox(0.36 * k, 0.22, 0.25 * k, 0.08), pantsM, 0, 0.02, 0));
 
+    // the jacket: puffy, printed, with a hem, a collar, a hood hanging down the back, straps and a small pack
     this.hips.add(this.torso);
-    this.torso.add(part(box, of.jacket, 0.44 * k, 0.56 * k, 0.26 * k, 0, 0.3 * k, 0));
-    this.torso.add(part(box, of.accent, 0.46 * k, 0.08, 0.28 * k, 0, 0.12 * k, 0));
-    this.torso.add(part(box, of.accent, 0.08, 0.4 * k, 0.27 * k, 0.1 * k, 0.32 * k, 0.005));
+    this.torso.add(mesh(rbox(0.46 * k, 0.62 * k, 0.31 * k, 0.13), jacketM, 0, 0.32 * k, 0));
+    this.torso.add(mesh(rbox(0.48 * k, 0.08, 0.33 * k, 0.035), accentM, 0, 0.05 * k, 0));
+    const collar = mesh(new THREE.TorusGeometry(0.1 * k, 0.045 * k, 8, 18), sleeveM, 0, 0.63 * k, 0);
+    collar.rotation.x = Math.PI / 2;
+    this.torso.add(collar);
+    const hood = mesh(sphere(0.15 * k), sleeveM, 0, 0.6 * k, -0.15 * k);
+    hood.scale.set(1.05, 0.75, 0.6);
+    this.torso.add(hood);
+    this.torso.add(mesh(rbox(0.3 * k, 0.34 * k, 0.12 * k, 0.05), darkM, 0, 0.36 * k, -0.2 * k));
+    for (const sx of [-0.11, 0.11]) this.torso.add(mesh(rbox(0.045 * k, 0.44 * k, 0.03, 0.012), darkM, sx * k, 0.38 * k, 0.155 * k));
     const mkArm = (side: number): [THREE.Group, THREE.Group] => {
-      const up = limb(of.jacket, 0.32 * k, 0.12 * k);
-      up.g.position.set(side * 0.28 * k, 0.54 * k, 0);
-      const fo = limb(of.jacket, 0.3 * k, 0.1 * k);
-      fo.g.position.y = -0.32 * k;
-      fo.g.add(part(box, of.accent, 0.11 * k, 0.1, 0.11 * k, 0, -0.32 * k, 0));
-      up.g.add(fo.g);
-      this.torso.add(up.g);
+      const up = limb(sleeveM, 0.32 * k, 0.066 * k);
+      up.position.set(side * 0.28 * k, 0.55 * k, 0);
+      const fo = limb(sleeveM, 0.3 * k, 0.059 * k);
+      fo.position.y = -0.32 * k;
+      fo.add(mesh(cylinder(0.064 * k, 0.064 * k, 0.05), accentM, 0, -0.27 * k, 0));
+      const glove = mesh(sphere(0.07 * k), darkM, 0, -0.34 * k, 0);
+      glove.scale.set(1, 1.2, 0.85);
+      fo.add(glove);
+      up.add(fo);
+      this.torso.add(up);
       if (this.ski) {
         const pole = new THREE.Group();
-        pole.add(part(cyl, 0x333333, 0.015, 1.15, 0.015, 0, -0.45, 0.05));
-        pole.add(part(cyl, of.accent, 0.06, 0.02, 0.06, 0, -0.95, 0.05));
+        pole.add(mesh(cylinder(0.013, 0.01, 1.15), smat(0x2a2d33, { rough: 0.3, metal: 0.6 }), 0, -0.45, 0.05));
+        pole.add(mesh(cylinder(0.055, 0.055, 0.015), accentM, 0, -0.95, 0.05));
         pole.position.y = -0.34 * k;
-        fo.g.add(pole);
+        fo.add(pole);
         this.poles.push(pole);
       }
-      return [up.g, fo.g];
+      return [up, fo];
     };
     [this.armL, this.foreL] = mkArm(-1);
     [this.armR, this.foreR] = mkArm(1);
+
+    // head: face, nose, goggles with a glossy lens on a strap
     this.torso.add(this.head);
-    this.head.position.y = 0.72 * k;
-    this.head.add(part(ball, rider.skin, 0.16, 0.18, 0.16, 0, 0, 0));
-    this.head.add(part(box, rider.skin, 0.07, 0.08, 0.07, 0, -0.17, 0));
-    this.head.add(part(box, of.accent, 0.3, 0.07, 0.06, 0, 0.03, 0.14, 0.6));
-    this.head.add(part(box, 0x111111, 0.33, 0.03, 0.3, 0, 0.03, 0));
+    this.head.position.y = 0.74 * k;
+    this.head.add(mesh(capsule(0.05, 0.08), skinM, 0, -0.15, 0));
+    const skull = mesh(sphere(0.155), skinM, 0, 0, 0);
+    skull.scale.set(1, 1.12, 1.02);
+    this.head.add(skull);
+    this.head.add(mesh(sphere(0.028), skinM, 0, -0.02, 0.155));
+    this.head.add(mesh(cylinder(0.162, 0.162, 0.05, true), darkM, 0, 0.04, 0));
+    const lens = mesh(rbox(0.25, 0.085, 0.07, 0.03), smat(of.accent, { rough: 0.12, metal: 0.65, glow: 0.18 }), 0, 0.04, 0.135);
+    this.head.add(lens);
     this.addHat(of.hat, of.hatColor, rider.hair);
   }
 
   private addHat(h: string, c: number, hair: number): void {
     const H = this.head;
+    const cm = smat(c, { rough: 0.8 });
+    const hm = smat(hair, { rough: 0.9 });
+    const put = (geo: THREE.BufferGeometry, m: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number) => {
+      const p = mesh(geo, m, x, y, z);
+      p.scale.set(sx, sy, sz);
+      H.add(p);
+      return p;
+    };
     if (h === 'beanie') {
-      H.add(part(ball, c, 0.175, 0.15, 0.175, 0, 0.07, 0));
-      H.add(part(ball, 0xffffff, 0.06, 0.06, 0.06, 0, 0.23, 0));
+      put(sphere(1), cm, 0.172, 0.15, 0.175, 0, 0.075, -0.005);
+      put(new THREE.TorusGeometry(0.155, 0.03, 8, 20), cm, 1, 1, 1, 0, 0.07, 0).rotation.x = Math.PI / 2;
+      put(sphere(1), smat(0xffffff, { rough: 1 }), 0.055, 0.055, 0.055, 0, 0.235, 0);
     } else if (h === 'helmet') {
-      H.add(part(ball, c, 0.19, 0.17, 0.2, 0, 0.06, -0.01));
+      put(sphere(1), smat(c, { rough: 0.3, metal: 0.2 }), 0.185, 0.17, 0.2, 0, 0.065, -0.01);
+      put(rbox(0.2, 0.025, 0.08, 0.01), smat(c, { rough: 0.3 }), 1, 1, 1, 0, 0.12, 0.17);
     } else if (h === 'mohawk') {
-      H.add(part(ball, hair, 0.165, 0.12, 0.165, 0, 0.05, 0));
-      H.add(part(box, c, 0.05, 0.16, 0.3, 0, 0.18, -0.02, 0.4));
+      put(sphere(1), hm, 0.162, 0.12, 0.165, 0, 0.05, 0);
+      put(rbox(0.05, 0.16, 0.3, 0.02), smat(c, { glow: 0.35 }), 1, 1, 1, 0, 0.18, -0.02);
     } else if (h === 'afro') {
-      H.add(part(ball, hair, 0.25, 0.22, 0.24, 0, 0.1, -0.03));
+      put(sphere(1), hm, 0.25, 0.22, 0.24, 0, 0.1, -0.03);
     } else if (h === 'pony') {
-      H.add(part(ball, hair, 0.17, 0.12, 0.17, 0, 0.06, -0.01));
-      const tail = part(box, hair, 0.07, 0.28, 0.07, 0, -0.02, -0.2);
-      tail.rotation.x = 0.5;
-      H.add(tail);
+      put(sphere(1), hm, 0.168, 0.125, 0.17, 0, 0.065, -0.01);
+      put(capsule(0.04, 0.22), hm, 1, 1, 1, 0, -0.03, -0.2).rotation.x = 0.5;
     } else if (h === 'bun') {
-      H.add(part(ball, hair, 0.168, 0.12, 0.168, 0, 0.06, 0));
-      H.add(part(ball, c, 0.08, 0.08, 0.08, 0, 0.2, -0.06));
+      put(sphere(1), hm, 0.166, 0.125, 0.168, 0, 0.065, 0);
+      put(sphere(1), cm, 0.08, 0.08, 0.08, 0, 0.21, -0.06);
     } else if (h === 'cap') {
-      H.add(part(cyl, c, 0.17, 0.1, 0.17, 0, 0.1, 0));
-      H.add(part(box, c, 0.22, 0.02, 0.16, 0, 0.06, 0.18));
+      put(sphere(1), cm, 0.168, 0.11, 0.17, 0, 0.085, 0);
+      put(rbox(0.2, 0.02, 0.16, 0.008), cm, 1, 1, 1, 0, 0.09, 0.17);
     } else {
-      H.add(part(ball, hair, 0.165, 0.1, 0.165, 0, 0.06, 0));
+      put(sphere(1), hm, 0.162, 0.1, 0.165, 0, 0.07, 0);
     }
   }
 
@@ -643,6 +849,16 @@ export class RiderModel {
     M2.copy(sp.matrix).invert().multiply(M1);
     M2.decompose(B.position, B.quaternion, V3);
     return true;
+  }
+
+  private shadowOn = true;
+  /** riders far from the camera skip the shadow pass */
+  castShadows(on: boolean): void {
+    if (on === this.shadowOn) return;
+    this.shadowOn = on;
+    this.root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.castShadow = on;
+    });
   }
 
   dispose(): void {

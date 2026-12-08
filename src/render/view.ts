@@ -123,8 +123,25 @@ export class View {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.sun = new THREE.DirectionalLight(0xffffff, 1.7);
-    this.hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 0.85);
+    // filmic light: soft highlights on the snow, rich colours in the shade
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.6);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.1);
+    // real shadows, in a box that follows the camera's rider
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = -28;
+    sc.right = 28;
+    sc.top = 28;
+    sc.bottom = -28;
+    sc.near = 1;
+    sc.far = 160;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.hemi, this.sun.target);
     this.scene.add(this.spray.pts, this.sparks.pts);
     this.resize();
@@ -271,7 +288,8 @@ export class View {
       const d2 = camP.distanceToSquared(m.root.position);
       const show = i === this.follow || this.attract || (d2 > 16 && d2 < 260 * 260);
       m.root.visible = show;
-      rv.shadow.visible = show;
+      rv.shadow.visible = show && d2 > 26 * 26;
+      m.castShadows(d2 < 30 * 30);
       if (!show) return;
       const yaw = T.yawAt(r.s) - r.head;
       const pitch = r.grounded || r.grind >= 0 ? Math.atan(T.gradeAt(r.s)) : Math.atan(T.gradeAt(r.s)) * 0.5 - Math.max(-0.4, Math.min(0.4, r.vy * 0.02));
@@ -379,9 +397,12 @@ export class View {
       p.needsUpdate = true;
     }
     this.world.skyGroup.position.copy(this.camera.position);
-    // the sun's light follows the camera so the riders are always lit the same
-    this.sun.target.position.copy(this.camera.position);
-    this.sun.position.copy(this.camera.position).add(V.set(...th.sunDir).multiplyScalar(100));
+    // the sun (and its shadow box) follows the rider the camera is on
+    const fr = sim.riders[this.follow];
+    if (fr) T.world(fr.s + 6, fr.x, fr.y, tmp);
+    else T.world(this.camS, this.camX, this.camY, tmp);
+    this.sun.target.position.set(tmp.x, tmp.y, tmp.z);
+    this.sun.position.set(tmp.x, tmp.y, tmp.z).add(V.set(...th.sunDir).normalize().multiplyScalar(80));
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -444,7 +465,8 @@ export class View {
     const back = 5.6 + Math.min(3, r.v * 0.06);
     const targetS = r.s - back;
     this.camS += (targetS - this.camS) * Math.min(1, dt * 10);
-    this.camX += (r.x * 0.85 - this.camX) * k;
+    // straight behind the rider (so the camera never ends up inside a ridge between two trails)
+    this.camX += (r.x - this.camX) * Math.min(1, dt * 8);
     const gy = T.groundY(this.camS, this.camX);
     const wantY = Math.max(gy + 2.3, r.y + 2.1 - (r.grounded ? 0 : Math.min(2, (r.y - T.groundY(r.s, r.x)) * 0.3)));
     this.camY += (wantY - this.camY) * Math.min(1, dt * (r.grounded ? 8 : 4));

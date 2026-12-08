@@ -57,8 +57,14 @@ export class Track {
   pz: Float32Array;
   yaw: Float32Array;
   grade: Float32Array;
+  /** half-width of the whole corridor */
   w: Float32Array;
   bank: Float32Array;
+  /** where the course splits: a rocky ridge of half-width isl (0 = no ridge) centred at islC, islH tall */
+  isl: Float32Array;
+  islC: Float32Array;
+  /** the layout, for the map and the bots: 'single', 'open' (twice as wide) or 'split' (two trails) */
+  sections: { s0: number; s1: number; kind: 'single' | 'open' | 'split' }[] = [];
   ramps: Ramp[] = [];
   rails: Rail[] = [];
   pads: Pad[] = [];
@@ -81,6 +87,8 @@ export class Track {
     this.grade = new Float32Array(n);
     this.w = new Float32Array(n);
     this.bank = new Float32Array(n);
+    this.isl = new Float32Array(n);
+    this.islC = new Float32Array(n);
 
     // the line: yaw and grade as sums of slow waves
     const yw = [0, 1, 2].map(() => ({ a: (0.3 + R() * 0.5) * course.twist, l: 280 + R() * 520, p: R() * 6.28 }));
@@ -120,51 +128,139 @@ export class Track {
     }
     for (let i = 0; i < n; i++) if (i * DS < 60) this.w[i] = Math.min(this.w[i], 15);
 
-    // features
+    // the layout: one trail, then it opens up to twice as wide, splits into two trails around a rocky ridge, meets
+    // back up, and opens again
+    {
+      let at = 0;
+      let kind: 'single' | 'open' | 'split' = 'single';
+      let len = 150;
+      while (at < course.length + 100) {
+        const end = Math.min(course.length + 120, at + len);
+        this.sections.push({ s0: at, s1: end, kind });
+        at = end;
+        const r = R();
+        if (at > course.length - 260) {
+          kind = 'single';
+          len = 999;
+        } else if (kind === 'single') {
+          kind = r < 0.55 ? 'split' : 'open';
+          len = kind === 'split' ? 300 + R() * 220 : 150 + R() * 130;
+        } else if (kind === 'open') {
+          kind = r < 0.6 ? 'split' : 'single';
+          len = kind === 'split' ? 300 + R() * 220 : 130 + R() * 120;
+        } else {
+          kind = r < 0.55 ? 'single' : 'open';
+          len = kind === 'single' ? 130 + R() * 120 : 150 + R() * 130;
+        }
+      }
+      const tw = new Float32Array(n);
+      const ti = new Float32Array(n);
+      const tc = new Float32Array(n);
+      for (const sec of this.sections) {
+        const off = (R() * 2 - 1) * 0.16;
+        for (let i = Math.floor(sec.s0 / DS); i < Math.min(n, Math.ceil(sec.s1 / DS)); i++) {
+          const base = this.w[i];
+          tw[i] = sec.kind === 'single' ? base : Math.min(36, base * 2);
+          ti[i] = sec.kind === 'split' ? tw[i] * 0.24 : 0;
+          tc[i] = sec.kind === 'split' ? off * tw[i] : 0;
+        }
+      }
+      // ease between sections over about 70 m
+      const H = 18;
+      for (let i = 0; i < n; i++) {
+        let a = 0;
+        let b = 0;
+        let c = 0;
+        let k = 0;
+        for (let j = Math.max(0, i - H); j <= Math.min(n - 1, i + H); j++) {
+          a += tw[j];
+          b += ti[j];
+          c += tc[j];
+          k++;
+        }
+        this.w[i] = Math.max(this.w[i] * 0.98, a / k);
+        this.isl[i] = b / k < 1.2 ? 0 : b / k;
+        this.islC[i] = c / k;
+      }
+    }
+
+    // features: each one sits in a lane (one trail of a split, or the whole width), the same lane at both ends
     const show = event === 'showoff';
     let s = 90;
     let lastBoxes = 0;
+    const laneFor = (s0: number, s1: number): [number, number] | null => {
+      const a = this.lanes(s0);
+      const b = this.lanes(s1);
+      if (a.length !== b.length) return null;
+      const k = Math.floor(R() * a.length);
+      const lo = Math.max(a[k][0], b[k][0]);
+      const hi = Math.min(a[k][1], b[k][1]);
+      return hi - lo > 8 ? [lo, hi] : null;
+    };
     while (s < course.length - 140) {
-      const w = this.wAt(s);
       const r = R();
       if (items && s - lastBoxes > 230) {
-        this.boxes.push({ s, xs: [-0.55, -0.18, 0.18, 0.55].map((f) => f * w) });
+        const xs: number[] = [];
+        const ls = this.lanes(s);
+        for (const [lo, hi] of ls) {
+          const parts = ls.length === 1 ? [0.2, 0.4, 0.6, 0.8] : [0.33, 0.67];
+          for (const f of parts) xs.push(lo + (hi - lo) * f);
+        }
+        this.boxes.push({ s, xs });
         lastBoxes = s;
         s += 30;
         continue;
       }
       if (r < (show ? 0.36 : 0.3)) {
-        // a kicker somewhere across the course
-        const wid = 6 + R() * 8;
-        const cx = (R() * 2 - 1) * (w - wid / 2 - 1);
+        // a kicker or two
         const h = 1.6 + R() * 1.6;
-        this.ramps.push({ s0: s, len: 8 + h * 2.5, h, x0: cx - wid / 2, x1: cx + wid / 2, big: false });
-        // a second one beside it sometimes
-        if (R() < 0.45) {
-          const cx2 = cx > 0 ? cx - wid - 4 - R() * 4 : cx + wid + 4 + R() * 4;
-          if (Math.abs(cx2) < w - 4) this.ramps.push({ s0: s + 6, len: 8 + h * 2.5, h: h * 0.9, x0: cx2 - 3, x1: cx2 + 3, big: false });
+        const len = 8 + h * 2.5;
+        const lane = laneFor(s, s + len);
+        if (!lane) {
+          s += 20;
+          continue;
         }
+        const wid = Math.min(lane[1] - lane[0] - 2, 6 + R() * 8);
+        const cx = lane[0] + wid / 2 + 1 + R() * Math.max(0, lane[1] - lane[0] - wid - 2);
+        this.ramps.push({ s0: s, len, h, x0: cx - wid / 2, x1: cx + wid / 2, big: false });
+        const cx2 = cx - lane[0] > lane[1] - cx ? cx - wid / 2 - 7 : cx + wid / 2 + 7;
+        if (R() < 0.45 && cx2 - 3 > lane[0] && cx2 + 3 < lane[1]) this.ramps.push({ s0: s + 6, len, h: h * 0.9, x0: cx2 - 3, x1: cx2 + 3, big: false });
         s += 45 + R() * 30;
       } else if (r < (show ? 0.6 : 0.46)) {
-        // the big one: full width
+        // the big one: across a whole trail
         const h = 4 + R() * 2.5;
-        this.ramps.push({ s0: s, len: 16 + h * 2.4, h, x0: -w + 0.5, x1: w - 0.5, big: true });
+        const len = 16 + h * 2.4;
+        const lane = laneFor(s, s + len);
+        if (!lane) {
+          s += 20;
+          continue;
+        }
+        this.ramps.push({ s0: s, len, h, x0: lane[0] + 0.5, x1: lane[1] - 0.5, big: true });
         s += 110 + R() * 40;
       } else if (r < (show ? 0.82 : 0.66)) {
         // rails
         const len = 60 + R() * 50;
-        const cx = (R() * 2 - 1) * (w * 0.45);
-        const drift = (R() * 2 - 1) * 4;
+        const lane = laneFor(s, s + len);
+        if (!lane) {
+          s += 20;
+          continue;
+        }
+        const mid = (lane[0] + lane[1]) / 2;
+        const half = (lane[1] - lane[0]) / 2 - 4;
+        const cx = mid + (R() * 2 - 1) * half * 0.6;
+        const drift = Math.max(lane[0] + 2 - cx, Math.min(lane[1] - 2 - cx, (R() * 2 - 1) * 4));
         this.rails.push({ s0: s, s1: s + len, x0: cx, x1: cx + drift, h: 0.9 + R() * 0.5 });
-        const side = cx > 0 ? -6 : 6;
-        if (R() < 0.5) this.rails.push({ s0: s + 4, s1: s + len - 6, x0: cx + side, x1: cx + drift + side, h: 0.9 + R() * 0.4 });
+        const side = cx > mid ? -6 : 6;
+        if (R() < 0.5 && Math.abs(cx + side - mid) < half) this.rails.push({ s0: s + 4, s1: s + len - 6, x0: cx + side, x1: cx + drift + side, h: 0.9 + R() * 0.4 });
         s += len + 25 + R() * 20;
       } else if (r < 0.8) {
-        this.pads.push({ s, x: (R() * 2 - 1) * w * 0.6 });
-        if (R() < 0.5) this.pads.push({ s: s + 12, x: (R() * 2 - 1) * w * 0.6 });
+        for (const ds of R() < 0.5 ? [0, 12] : [0]) {
+          const ls = this.lanes(s + ds);
+          const [lo, hi] = ls[Math.floor(R() * ls.length)];
+          this.pads.push({ s: s + ds, x: lo + 3 + R() * Math.max(0, hi - lo - 6) });
+        }
         s += 35 + R() * 20;
       } else {
-        // open snow: nothing in the way (no rocks or mounds on the course)
         s += 30 + R() * 25;
       }
     }
@@ -202,7 +298,7 @@ export class Track {
     const [i, f] = this.at(s);
     return this.py[i] + (this.py[i + 1] - this.py[i]) * f;
   }
-  /** the snow without ramps: the centreline, banked, with berms up the sides */
+  /** the snow without ramps: the centreline, banked, with berms up the sides and a ridge where the course splits */
   baseY(s: number, x: number): number {
     const [i, f] = this.at(s);
     const cy = this.py[i] + (this.py[i + 1] - this.py[i]) * f;
@@ -212,7 +308,30 @@ export class Track {
     let y = cy + bank * x;
     const e = ax - (w - 3);
     if (e > 0) y += e < 6 ? e * e * 0.16 : 5.76 + (e - 6) * 0.3;
+    const I = this.isl[i] + (this.isl[i + 1] - this.isl[i]) * f;
+    if (I > 0) {
+      const d = Math.abs(x - (this.islC[i] + (this.islC[i + 1] - this.islC[i]) * f));
+      if (d < I) {
+        const t = 1 - d / I;
+        y += Math.min(1, I / 5) * 9 * t * t * (3 - 2 * t);
+      }
+    }
     return y;
+  }
+  /** the ridge between two trails at s: its centre and half-width (I = 0: no split here) */
+  ridge(s: number): { c: number; I: number } {
+    const [i, f] = this.at(s);
+    return { c: this.islC[i] + (this.islC[i + 1] - this.islC[i]) * f, I: this.isl[i] + (this.isl[i + 1] - this.isl[i]) * f };
+  }
+  /** the rideable stretches across the course at s: one, or two either side of a ridge */
+  lanes(s: number): [number, number][] {
+    const w = this.wAt(s) - 1.5;
+    const { c, I } = this.ridge(s);
+    if (I < 1.5) return [[-w, w]];
+    return [
+      [-w, c - I * 0.8],
+      [c + I * 0.8, w],
+    ];
   }
   rampH(s: number, x: number): number {
     const b = Math.floor(s / 20);

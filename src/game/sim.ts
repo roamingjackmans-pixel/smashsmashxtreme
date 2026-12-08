@@ -115,7 +115,7 @@ export interface RState {
   /** interpolation targets for remote riders */
   net?: { t: number; s: number; x: number; y: number; head: number; v: number }[];
   /** bot brain memory */
-  brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: number; tweakAt: number; targetX: number; itemWait: number };
+  brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: number; tweakAt: number; targetX: number; itemWait: number; lane: number };
 }
 
 export interface Proj {
@@ -292,7 +292,7 @@ export class Sim {
         jumpWas: false,
         itemWas: false,
         shoveWas: false,
-        brain: { plan: 0, spinDir: 1, flipDir: 0, grab: 1, uber: -1, tweakAt: 99, targetX: x, itemWait: 0 },
+        brain: { plan: 0, spinDir: 1, flipDir: 0, grab: 1, uber: -1, tweakAt: 99, targetX: x, itemWait: 0, lane: 0 },
       });
     });
     void n;
@@ -422,6 +422,19 @@ export class Sim {
       if (Math.sign(r.head) === Math.sign(r.x)) r.head = -r.head * 0.35;
       r.v *= 0.93;
       if (r.grounded) this.emit({ t: 'bump', r: r.idx });
+    }
+
+    // the ridge between two trails is a wall too: ride up its foot and you're turned back into your trail
+    const rg = T.ridge(r.s);
+    if (rg.I > 1.5 && r.grind < 0) {
+      const d = r.x - rg.c;
+      const lim2 = rg.I * 0.72;
+      if (Math.abs(d) < lim2 && r.y < T.baseY(r.s, r.x) + 1.5) {
+        r.x = rg.c + Math.sign(d || 1) * lim2;
+        if (Math.sign(r.head) === -Math.sign(d || 1)) r.head = -r.head * 0.35;
+        r.v *= 0.94;
+        if (r.grounded) this.emit({ t: 'bump', r: r.idx });
+      }
     }
 
     // boost pads

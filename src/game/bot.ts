@@ -56,6 +56,16 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
     }
     // and items in flight that are near
     for (const p of sim.projs) if (p.kind === 'mine' && p.s > r.s && p.s - r.s < 25 && Math.abs(p.x - r.x) < 3) tx = p.x + (r.x > p.x ? 4 : -4);
+    // at a split, keep to one trail (the one the plan points into, else the nearer one)
+    const look = T.lanes(r.s + 25 + r.v * 0.6);
+    const here = T.lanes(r.s);
+    const ls = here.length === 2 ? here : look;
+    if (ls.length === 2) {
+      if (b.lane === 0) b.lane = Math.abs(tx - (ls[0][0] + ls[0][1]) / 2) < Math.abs(tx - (ls[1][0] + ls[1][1]) / 2) ? -1 : 1;
+      if (here.length === 2) b.lane = r.x < (here[0][1] + here[1][0]) / 2 ? -1 : 1;
+      const [lo, hi] = ls[b.lane < 0 ? 0 : 1];
+      tx = Math.max(lo + 2.5, Math.min(hi - 2.5, tx));
+    } else b.lane = 0;
     b.targetX += (tx - b.targetX) * Math.min(1, dt * (2 + sk * 4));
     const desired = Math.atan2(b.targetX - r.x, 14 + r.v * 0.4);
     inp.steer = Math.max(-1, Math.min(1, (desired - r.head) * 3));
