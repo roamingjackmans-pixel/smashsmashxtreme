@@ -1155,7 +1155,8 @@ function handleEvent(e: SimEvent): void {
       if (mine) {
         sfx.finish();
         const r = sim.riders[R.me];
-        hud.big(sim.event === 'race' ? `${r.place}${['st', 'nd', 'rd'][r.place - 1] ?? 'th'}!` : sim.event === 'carnage' ? 'FINISH!' : 'TIME!', true, 2200);
+        // over the line: FINISH (with your place in a race); a showoff ends on the clock: TIME
+        hud.big(sim.event === 'showoff' ? 'TIME!' : sim.event === 'race' ? `FINISH! ${r.place}${['st', 'nd', 'rd'][r.place - 1] ?? 'th'}` : 'FINISH!', true, 2200);
         if (sim.event === 'race' && r.place === 1) say(r.rider.shout, true);
         R.endAt = sim.t + 2.6;
       }

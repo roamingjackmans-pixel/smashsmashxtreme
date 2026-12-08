@@ -321,7 +321,7 @@ export const COURSES: Course[] = [
     twist: 0.4,
     grade: 0.22,
     unlock: 6,
-    showoff: [230000, 445000, 720000],
+    showoff: [320000, 620000, 1000000],
     showoffTime: 495,
     tier: 2.2,
     song: 8,
