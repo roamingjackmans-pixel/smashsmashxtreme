@@ -9,7 +9,8 @@ branch (games repo `deploy/library.json`). Card clip recipe: `C:\dev\GamesSite\d
 - Everything original: never use EA/SSX names, characters, tracks, music or anything from the SSX Tricky disc image
   the owner keeps in this folder for reference (it is git-ignored; never extract or publish from it).
 - Physics are in track space (`s` metres down the course, `x` metres right, world `y`): ground height is a formula
-  (`Track.groundY`), there is no mesh collision. The snow mesh in `render/world.ts` must be built from the same formula.
+  (`Track.groundY`), there is no mesh collision. The snow mesh in `render/world.ts` must be built from the same formula
+  (past the fence it adds looks-only relief from `render/terrain.ts`; anything placed off the course stands on `terrainY`).
 - Rider stats must stay lopsided (owner's request: "very different"); `tests/sim.test.ts` prints bot results per
   rider and course; keep every course finishable by bots and top speeds sane (~100-130 km/h cruising).
 - Online (`src/net/sync.ts`, the Dungeon Joe way): every game simulates every rider; each rider's owner (the player,

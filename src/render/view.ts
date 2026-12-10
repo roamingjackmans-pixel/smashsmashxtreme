@@ -176,7 +176,7 @@ export class View {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // filmic light: soft highlights on the snow, rich colours in the shade
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.14;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // a soft studio to reflect, for metal only
@@ -272,7 +272,10 @@ export class View {
     this.sun.color.set(th.sun);
     this.sun.position.set(...th.sunDir).multiplyScalar(100);
     this.hemi.color.set(th.ambient);
-    this.hemi.groundColor.set(th.snowShade);
+    // light bounced up off the snow: bright, a little blue (shaded snow stays luminous, not grey)
+    this.hemi.groundColor.set(th.snowShade).lerp(COL.white, th.surface === 'sand' ? 0.2 : 0.45);
+    this.sun.intensity = 3.0;
+    this.hemi.intensity = 1.0;
     for (const r of sim.riders) {
       const model = new RiderModel(r.rider, r.outfit, r.gear, r.looks);
       this.scene.add(model.root);

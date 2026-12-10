@@ -2,6 +2,7 @@
 // beside the course, on the ridges between trails, arches over it, and fills the horizon. Everything is built from
 // simple rounded shapes, baked into vertex-coloured geometry and instanced or merged per 400 m section so the
 // courses stay quick to draw. All names, signs and mascots here are made up for this game.
+import { terrainY } from './terrain';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -56,7 +57,7 @@ const toon = () => new THREE.MeshToonMaterial({ vertexColors: true });
 
 /** a matrix standing a prop at (s, x) on the snow, turned to face the course (plus a spin) and scaled */
 function standAt(T: Track, s: number, x: number, sink: number, yaw: number, sc: number | THREE.Vector3): THREE.Matrix4 {
-  T.world(s, x, T.baseY(s, x) - sink, tmp);
+  T.world(s, x, terrainY(T, s, x) - sink, tmp);
   const v = typeof sc === 'number' ? new THREE.Vector3(sc, sc, sc) : sc;
   return new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y, tmp.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, T.yawAt(s) + yaw, 0)), v);
 }
@@ -401,7 +402,7 @@ function city(ctx: SceneryCtx): void {
       bySeg.get(k)!.push(g);
       // a glowing rooftop sign on some
       if (R() < 0.35) {
-        T.world(s, x, T.baseY(s, x) - 3 + h + 1.2, tmp);
+        T.world(s, x, terrainY(T, s, x) - 3 + h + 1.2, tmp);
         neon.push({ s, m: new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y, tmp.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, T.yawAt(s) + Math.PI / 2, 0)), new THREE.Vector3(w * 0.7, 2.2, 0.5)) });
       }
     });
@@ -426,7 +427,7 @@ function city(ctx: SceneryCtx): void {
     for (const side of [-1, 1]) {
       const x = side * (T.wAt(s) + 3.4);
       poles.push({ s, m: standAt(T, s, x, 0, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1) });
-      T.world(s, side * (T.wAt(s) + 1.6), T.baseY(s, x) + 7.1, tmp);
+      T.world(s, side * (T.wAt(s) + 1.6), terrainY(T, s, x) + 7.1, tmp);
       bulbs.push({ s, m: new THREE.Matrix4().makeTranslation(tmp.x, tmp.y, tmp.z) });
     }
   const lampGeo = bake([part(cyl(0.12, 0.16, 7.4, 6), 0x2a2d3a, 0, 3.7, 0), part(cyl(0.07, 0.07, 1.9, 6), 0x2a2d3a, 0, 7.25, 0.9, Math.PI / 2)]);
@@ -492,7 +493,7 @@ function anime(ctx: SceneryCtx): void {
   // kira-kira: sparkling stars hanging in the air beside the course
   const stars: { s: number; m: THREE.Matrix4 }[] = [];
   alongside(ctx, 9, 0.7, [-1, 30], (s, x) => {
-    T.world(s, x, T.baseY(s, x) + 4 + R() * 9, tmp);
+    T.world(s, x, terrainY(T, s, x) + 4 + R() * 9, tmp);
     const sc = 0.5 + R() * 0.9;
     stars.push({ s, m: new THREE.Matrix4().compose(new THREE.Vector3(tmp.x, tmp.y, tmp.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R() * 6.28, 0)), new THREE.Vector3(sc, sc, sc)) });
   });
@@ -687,7 +688,7 @@ function desert(ctx: SceneryCtx): void {
       if (!r.m.visible) continue;
       r.x += r.v * dt;
       if (Math.abs(r.x) > r.w) r.v = -r.v;
-      T.world(r.s, r.x, T.baseY(r.s, r.x) + Math.abs(Math.sin(t * 4 + r.s)) * 0.6, tmp);
+      T.world(r.s, r.x, terrainY(T, r.s, r.x) + Math.abs(Math.sin(t * 4 + r.s)) * 0.6, tmp);
       r.m.position.set(tmp.x, tmp.y, tmp.z);
       r.m.rotation.set(t * 3 * Math.sign(r.v), 0, t * 2);
     }
