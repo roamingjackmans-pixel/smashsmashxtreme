@@ -309,7 +309,7 @@ export const COURSES: Course[] = [
       aurora: false,
       embers: false,
       snowfall: 0.7,
-      sponsors: ['すごい!!', 'SMASH☆SMASH', 'がんばれ!', 'ドキドキ', 'KIRA KIRA', 'スピード!', 'NYAA~', 'XTREME☆'],
+      sponsors: ['すごい!!', 'SKI☆SNOW', 'がんばれ!', 'ドキドキ', 'KIRA KIRA', 'スピード!', 'NYAA~', 'XTREME☆'],
     },
   },
   {

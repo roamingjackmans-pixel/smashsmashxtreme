@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
-// Served at josephjackman.com/games/SmashSmashXtreme/ (the games repo publishes `site/` from this repo's `ready` branch).
-const BASE = '/games/SmashSmashXtreme/';
+// Served at josephjackman.com/games/SkiSnowboardXtreme/ (the games repo publishes `site/` from this repo's `ready` branch).
+const BASE = '/games/SkiSnowboardXtreme/';
 // Accounts, cloud saves and the online room relay are Shoallhell's server (shared accounts, game id `sx`).
 const SERVER = process.env.SHOALLHELL_SERVER || 'http://localhost:3031';
 

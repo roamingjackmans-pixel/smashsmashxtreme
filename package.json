@@ -1,8 +1,8 @@
 {
-  "name": "smashsmashxtreme",
+  "name": "skisnowboardxtreme",
   "private": true,
   "version": "1.1.0",
-  "description": "Smash Smash Xtreme: arcade snowboarding and skiing in the browser. Races, Showoffs, Uber tricks, a trick book, medals that unlock boards, skis and outfits, items and online races with friends and bots.",
+  "description": "Ski Snowboard Xtreme: arcade snowboarding and skiing in the browser. Races, Showoffs, Uber tricks, a trick book, medals that unlock boards, skis and outfits, items and online races with friends and bots.",
   "type": "module",
   "scripts": {
     "dev": "vite",

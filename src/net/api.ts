@@ -1,4 +1,4 @@
-// Shoallhell accounts (shared by the owner's games): email + password sign-in and the Smash Smash Xtreme cloud save
+// Shoallhell accounts (shared by the owner's games): email + password sign-in and the Ski Snowboard Xtreme cloud save
 // (game id `sx`). The server URL comes from config.json (written at deploy; empty = this site, which Vite proxies).
 import { mergeProfiles, profile, replaceProfile, setOnSave, type Profile } from '../save';
 

@@ -1,11 +1,11 @@
-# Smash Smash Xtreme
+# Ski Snowboard Xtreme
 
 Arcade snowboarding and skiing in the browser, in low-poly 3D. Pick one of ten riders (five snowboarders, five
 skiers, every one with lopsided stats), win gold medals on three mountains in Races and Showoffs, land Uber tricks,
 fill your Trick Book, and unlock better boards, skis, outfits and riders. Or jump online with up to three friends
 and bots, with mystery boxes full of snowballs, ice patches, avalanches, a yeti and more.
 
-**Play:** https://josephjackman.com/games/SmashSmashXtreme/
+**Play:** https://josephjackman.com/games/SkiSnowboardXtreme/
 
 Everything is original: the riders, the mountains, the music (synthesized live), the art (drawn in code).
 
@@ -50,4 +50,4 @@ Code map: `src/data` (riders, gear, courses, trick catalogue), `src/game` (track
 `src/render` (Three.js world, rider models and animation, camera), `src/ui` (HUD), `src/net` (accounts, online rooms),
 `src/main.ts` (screens and the loop), `src/audio.ts` (synth music and effects).
 
-Deploy: a push to `main` builds `site/` on the `ready` branch; the games repo publishes it at /games/SmashSmashXtreme/.
+Deploy: a push to `main` builds `site/` on the `ready` branch; the games repo publishes it at /games/SkiSnowboardXtreme/.

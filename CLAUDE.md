@@ -1,9 +1,9 @@
-# CLAUDE.md — Smash Smash Xtreme
+# CLAUDE.md — Ski Snowboard Xtreme
 
 Arcade snowboard/ski racer in the spirit of early-2000s console boarding games (see README.md). Vite + TypeScript +
 Three.js, no framework. Accounts, cloud saves and the online room relay are Shoallhell's server (game id `sx`,
-`C:\dev\Shoallhell\server\index.js`). Hosted at `https://josephjackman.com/games/SmashSmashXtreme/` via the `ready`
-branch (games repo `deploy/library.json`). Card clip recipe: `C:\dev\GamesSite\deploy\previews\recipes\SmashSmashXtreme.mjs`.
+`C:\dev\Shoallhell\server\index.js`). Hosted at `https://josephjackman.com/games/SkiSnowboardXtreme/` via the `ready`
+branch (games repo `deploy/library.json`). Card clip recipe: `C:\dev\GamesSite\deploy\previews\recipes\SkiSnowboardXtreme.mjs`.
 
 ## Rules that are easy to break
 - Everything original: never use EA/SSX names, characters, tracks, music or anything from the SSX Tricky disc image

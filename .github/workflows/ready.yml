@@ -1,7 +1,7 @@
-# Gets each push to main ready for josephjackman.com/games/SmashSmashXtreme/.
+# Gets each push to main ready for josephjackman.com/games/SkiSnowboardXtreme/.
 # Type checks, runs the unit tests, builds the game, and puts the built site in `site/` on the `ready` branch.
 # The `games` repo (roamingjackmans-pixel/games) publishes `site/` from `ready`
-# (deploy/library.json: { "folder": "SmashSmashXtreme", "repo": "smashsmashxtreme", "publish": "site" }).
+# (deploy/library.json: { "folder": "SkiSnowboardXtreme", "repo": "skisnowboardxtreme", "publish": "site" }).
 # It looks for new `ready` commits every 10 minutes, or hears right away when this repo has a GAMES_DEPLOY_TOKEN secret.
 #
 # Accounts, friends, cloud saves and the online room relay are Shoallhell's server (shared accounts, game id `sx`).

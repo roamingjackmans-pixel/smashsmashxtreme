@@ -28,7 +28,9 @@ export interface Profile {
   races: number;
 }
 
-const KEY = 'smashsmashxtreme.save';
+const KEY = 'skisnowboardxtreme.save';
+/** where saves were kept before the game was renamed: read once, so nobody loses their progress */
+const LEGACY_KEY = 'smashsmashxtreme.save';
 
 export function freshProfile(): Profile {
   return { v: 1, medals: {}, best: {}, book: {}, gear: {}, upgrades: {}, coins: 0, owned: [], looks: {}, powers: {}, rider: 'roxy', settings: { music: 0.55, sfx: 0.8, voice: true }, updated: 0, races: 0 };
@@ -38,7 +40,7 @@ export let profile: Profile = load();
 
 function load(): Profile {
   try {
-    const p = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const p = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY) || 'null');
     if (p && p.v === 1) return { ...freshProfile(), ...p };
   } catch {
     /* none */

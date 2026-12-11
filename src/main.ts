@@ -1,4 +1,4 @@
-// Smash Smash Xtreme: screens, the World Circuit, Quick Race, Online, the Locker and the Trick Book, and the loop.
+// Ski Snowboard Xtreme: screens, the World Circuit, Quick Race, Online, the Locker and the Trick Book, and the loop.
 import * as THREE from 'three';
 import { audioInit, playMusic, quietRide, rideSound, say, setVolumes, settings, sfx } from './audio';
 import { COURSES, courseById, type EventKind } from './data/courses';
@@ -110,7 +110,7 @@ function title(): void {
   else if (!view.sim) view.load(attract, 0, false);
   playMusic(3);
   const d = screen(`
-    <div class="logo"><div class="a">Smash Smash</div><div class="b">XTREME</div><div class="tag">Big air · Uber tricks · No brakes</div></div>
+    <div class="logo"><div class="a">Ski Snowboard</div><div class="b">XTREME</div><div class="tag">Big air · Uber tricks · No brakes</div></div>
     <div class="menu">
       <button class="btn" data-go="circuit"><span>World Circuit<small>Win gold medals with every rider. Unlock boards, skis, outfits and riders.</small></span></button>
       <button class="btn" data-go="quick"><span>Quick Race<small>Any course, Race or Showoff, items on or off.</small></span></button>
@@ -703,7 +703,7 @@ function friendsPanel(el: HTMLElement, mode: 'menu' | 'lobby', er: HTMLElement):
       return;
     }
     const v = view;
-    const status = (f: Friend) => (!f.online ? 'Offline' : f.lobby && f.game === 'sx' ? 'In a Smash Smash Xtreme lobby' : f.game === 'sx' ? 'Online here' : f.lobby ? 'In another game' : 'Online');
+    const status = (f: Friend) => (!f.online ? 'Offline' : f.lobby && f.game === 'sx' ? 'In a Ski Snowboard Xtreme lobby' : f.game === 'sx' ? 'Online here' : f.lobby ? 'In another game' : 'Online');
     const friends = [...v.friends].sort((a, b) => Number(!!b.online) - Number(!!a.online) || a.name.localeCompare(b.name));
     el.innerHTML = `<h3 class="x" style="margin:0">Friends</h3>
       <p class="hint" style="margin:4px 0 8px">Your friend code: <b style="color:var(--yellow);font-size:18px">${esc(v.code)}</b> (the same list as Shoallhell and Joseph's other games)</p>
@@ -790,7 +790,7 @@ online.onInvite = (m) => {
   pop.style.zIndex = '30';
   pop.innerHTML = `<div class="panel" style="width:min(420px,92vw);text-align:center">
     <div class="title" style="font-size:28px">Invite!</div>
-    <p><b>${esc(m.fromName)}</b> invited you to their Smash Smash Xtreme lobby.</p>
+    <p><b>${esc(m.fromName)}</b> invited you to their Ski Snowboard Xtreme lobby.</p>
     <div class="row" style="justify-content:center"><button class="btn" data-yes data-pad-start><span>Join</span></button><button class="btn ghost" data-x><span>Not now</span></button></div>
     <div class="err" id="ier"></div></div>`;
   ui.appendChild(pop);

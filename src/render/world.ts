@@ -663,7 +663,7 @@ export function buildWorld(T: Track, theme: Theme): WorldBits {
     g.add(banner);
     group.add(g);
   };
-  gate(18, 'SMASH SMASH XTREME', theme.accent);
+  gate(18, 'SKI SNOWBOARD XTREME', theme.accent);
   gate(T.length, 'FINISH', 0x111111);
   // and a chequered line across the snow, so it can't be missed (even flying over the banner)
   {
