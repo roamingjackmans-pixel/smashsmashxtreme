@@ -58,7 +58,7 @@ type Msg =
   | { k: 'end'; results: Result[]; tallies?: Tally[] }
   | { k: 'tally'; r: number; t: Tally }
   | { k: 'lobby' }
-  | { k: 'looks'; looks?: Looks; up?: Partial<Stats> };
+  | { k: 'looks'; looks?: Looks; up?: Partial<Stats>; uo?: number[] };
 
 export class Online {
   socket: Socket | null = null;
@@ -79,6 +79,9 @@ export class Online {
   /** each player's upgrades, sent the same way, so every game simulates every rider with their real stats */
   myUp: Partial<Stats> | undefined;
   private upBy = new Map<string, Partial<Stats>>();
+  /** which Uber each button does, mine and each player's (every game simulates every rider with them) */
+  myUo: number[] | undefined;
+  private uoBy = new Map<string, number[]>();
   private sendT = 0;
   /** each game sends the run stats of the riders it owns now and then (they are shown at the end) */
   private tallyT = 0;
@@ -142,11 +145,11 @@ export class Online {
     const r = await this.ack<{ room: RoomView }>('room:join', { code, chars: this.chars(riderId, outfit, gear, name) });
     this.view(r.room);
     this.host = false;
-    this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks, up: this.myUp });
+    this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks, up: this.myUp, uo: this.myUo });
   }
   setRider(riderId: string, outfit: number, gear: string, name: string): void {
     this.socket?.emit('room:chars', { chars: this.chars(riderId, outfit, gear, name) });
-    if (!this.host) this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks, up: this.myUp });
+    if (!this.host) this.socket?.emit('guest:msg', { k: 'looks', looks: this.myLooks, up: this.myUp, uo: this.myUo });
   }
   leave(): void {
     this.socket?.emit('room:leave');
@@ -182,7 +185,7 @@ export class Online {
   /** host: build the start message (people first, then bots) and send it */
   start(myUserId: string, botPick: () => Entrant[]): StartMsg {
     this.me = myUserId;
-    const entrants: Entrant[] = this.seats.map((s) => ({ riderId: s.riderId, name: s.name, outfit: 0, gear: s.gear, local: false, human: true, bot: false, owner: s.userId, looks: s.userId === myUserId ? this.myLooks : this.looksBy.get(s.userId), up: s.userId === myUserId ? this.myUp : this.upBy.get(s.userId) }));
+    const entrants: Entrant[] = this.seats.map((s) => ({ riderId: s.riderId, name: s.name, outfit: 0, gear: s.gear, local: false, human: true, bot: false, owner: s.userId, looks: s.userId === myUserId ? this.myLooks : this.looksBy.get(s.userId), up: s.userId === myUserId ? this.myUp : this.upBy.get(s.userId), uberOrder: s.userId === myUserId ? this.myUo : this.uoBy.get(s.userId) }));
     entrants.push(...botPick());
     const m: StartMsg = { k: 'start', seed: Math.floor(Math.random() * 1e9), cfg: { ...this.cfg }, entrants };
     this.endSent = false;
@@ -331,6 +334,7 @@ export class Online {
     if (m.k === 'looks') {
       if (m.looks) this.looksBy.set(_from, m.looks);
       if (m.up) this.upBy.set(_from, m.up);
+      if (m.uo) this.uoBy.set(_from, m.uo);
       return;
     }
     if (m.k === 'ping') {

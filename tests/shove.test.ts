@@ -42,6 +42,18 @@ describe('shove', () => {
     expect(me.shoveDir).toBe(1);
     expect(knockdowns(sim, me.idx)).toBe(1);
   });
+  it('landing a punch fills your boost bar; a punch at nobody does not', () => {
+    const { me, idle } = three();
+    me.boost = 0.1;
+    idle({ shove: true, steer: 1 });
+    expect(me.boost).toBe(1);
+    const o = three();
+    o.left.x = -8;
+    o.right.x = 8;
+    o.me.boost = 0.1;
+    o.idle({ shove: true, steer: 1 });
+    expect(o.me.boost).toBeLessThan(0.5);
+  });
   it('shove left hits the left', () => {
     const { left, right, idle } = three();
     idle({ shove: true, steer: -1 });

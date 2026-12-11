@@ -165,8 +165,17 @@ const POWERS: [string, string, string, PowerSlot][] = [
 
 /** Uber looks: how your Uber tricks look while you do them (a trail, a glow, a burst), for everyone to see */
 const UBER_LOOKS: [string, string, string, PowerSlot][] = [
-  ['p-ub-comet', 'Comet Tail', 'Quick Ubers blaze a trail of fire behind you.', 'uber1'],
+  ['p-ub-bubbles', 'Bubble Stream', 'Quick Ubers float a stream of bubbles up off you.', 'uber1'],
+  ['p-ub-frost', 'Frostbite', 'Quick Ubers trail ice crystals and snowflakes.', 'uber1'],
+  ['p-ub-comet', 'Comet Tail', 'Quick Ubers set you ablaze, flames streaming behind.', 'uber1'],
+  ['p-ub-zap', 'Thunderbolt', 'Quick Ubers crackle with lightning.', 'uber1'],
+  ['p-ub-ghost', 'Ghost Mist', 'Long Ubers leave an eerie green mist hanging in the air.', 'uber2'],
+  ['p-ub-hearts', 'Heartbreaker', 'Long Ubers spiral pink and red up round you.', 'uber2'],
   ['p-ub-orbit', 'Neon Orbit', 'Long Ubers spin two neon streaks round you.', 'uber2'],
+  ['p-ub-galaxy', 'Galaxy Swirl', 'Long Ubers turn a whole galaxy of stars round your waist.', 'uber2'],
+  ['p-ub-tornado', 'Rainbow Tornado', 'The crazy Uber whips up a rainbow twister round you.', 'uber3'],
+  ['p-ub-fireworks', 'Fireworks', 'The crazy Uber sets off fireworks all round you.', 'uber3'],
+  ['p-ub-blackhole', 'Black Hole', 'The crazy Uber pulls everything in round you into the dark.', 'uber3'],
   ['p-ub-nova', 'Supernova', 'The crazy Uber goes off like an exploding star.', 'uber3'],
 ];
 

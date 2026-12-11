@@ -809,6 +809,110 @@ export class View {
       aura = c.setHSL((this.t * 1.6) % 1, 1, 0.6).getHex();
       auraScale = 5 + Math.sin(this.t * 12) * 0.8;
     }
+    else if (id === 'p-ub-bubbles') {
+      // Bubble Stream: soft bubbles in pastel colours float up off the rider and drift away slowly
+      if (Math.random() < 0.7 * k)
+        for (let j = 0; j < 2; j++) {
+          at((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 1.2, 0.3 + Math.random() * 1.4);
+          spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 1.2, (Math.random() - 0.5) * 0.8, 0.9 + Math.random() * 0.5, c.setHSL(0.5 + Math.random() * 0.4, 0.8, 0.75), 0.88);
+        }
+      aura = 0x9fe8ff;
+    } else if (id === 'p-ub-frost') {
+      // Frostbite: ice crystals stream off behind, with white snowflakes glittering round the rider
+      for (let j = 0; j < Math.round(6 * k); j++) {
+        at((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 1.1, 0.2 + Math.random() * 1.5);
+        const white = Math.random() < 0.4;
+        spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, (Math.random() - 0.3) * 1.5, (Math.random() - 0.5) * 2, 0.4 + Math.random() * 0.4, white ? c.setHex(0xffffff) : c.setHSL(0.53 + Math.random() * 0.05, 0.9, 0.7), 0.82);
+      }
+      aura = 0x7fd8ff;
+    } else if (id === 'p-ub-zap') {
+      // Thunderbolt: jagged bolts of blue-white sparks crack off the rider, and the glow strobes
+      for (let b = 0; b < 2; b++) {
+        if (Math.random() > 0.8 * k) continue;
+        let ds = 0;
+        let dx = 0;
+        let dy = 0.4 + Math.random() * 1.0;
+        const dir = Math.random() * Math.PI * 2;
+        const lift = (Math.random() - 0.5) * 0.25;
+        for (let j = 0; j < 16; j++) {
+          ds += Math.cos(dir) * 0.15 + (Math.random() - 0.5) * 0.16;
+          dx += Math.sin(dir) * 0.15 + (Math.random() - 0.5) * 0.16;
+          dy += lift + (Math.random() - 0.5) * 0.2;
+          at(ds, dx, dy);
+          spawn(tmp.x, tmp.y, tmp.z, 0, 0, 0, 0.16 + Math.random() * 0.08, c.setHSL(0.58 + Math.random() * 0.06, 1, 0.7 + Math.random() * 0.25), 1);
+        }
+      }
+      aura = Math.random() < 0.3 ? 0xffffff : 0x4aa8ff;
+    } else if (id === 'p-ub-ghost') {
+      // Ghost Mist: pale green wisps that hang in the air where the rider has been
+      for (let j = 0; j < Math.round(3 * k); j++) {
+        at((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 1.0, 0.2 + Math.random() * 1.6);
+        spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 0.6, 0.3 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6, 0.9 + Math.random() * 0.6, c.setHSL(0.33 + Math.random() * 0.05, 0.7, 0.75 + Math.random() * 0.15), 0.6);
+      }
+      aura = 0x7dffb0;
+    } else if (id === 'p-ub-hearts') {
+      // Heartbreaker: two strands, pink and red, spiral up round the rider like a double helix
+      for (let side = 0; side < 2; side++) {
+        const a = this.t * 8 + side * Math.PI + L.seed;
+        const h = (this.t * 1.6 + side * 0.5) % 1;
+        at(Math.sin(a) * 0.95, Math.cos(a) * 0.95, 0.1 + h * 2.0);
+        spawn(tmp.x, tmp.y, tmp.z, 0, 0.8, 0, 0.7, c.setHex(side ? 0xff2d55 : 0xff8ad8).multiplyScalar(0.6 + 0.4 * k), 0.85);
+      }
+      aura = 0xff5fa8;
+    } else if (id === 'p-ub-galaxy') {
+      // Galaxy Swirl: a flat disc of stars (violet, blue, white) wheeling round the rider's waist
+      for (let j = 0; j < Math.round(5 * k); j++) {
+        const rr = 0.6 + Math.random() * 1.6;
+        const a = this.t * (4 / rr) + Math.random() * Math.PI * 2;
+        at(Math.sin(a) * rr, Math.cos(a) * rr, 0.9 + (Math.random() - 0.5) * 0.2);
+        const pick = Math.random();
+        spawn(tmp.x, tmp.y, tmp.z, 0, 0, 0, 0.45, pick < 0.4 ? c.setHex(0xffffff) : c.setHSL(0.68 + pick * 0.15, 1, 0.65), 0.95);
+      }
+      aura = 0x6a4dff;
+    } else if (id === 'p-ub-tornado') {
+      // Rainbow Tornado: a twister of every colour, wider at the top, whirling up round the rider
+      for (let j = 0; j < Math.round(8 * k); j++) {
+        const h = Math.random();
+        const a = this.t * 14 + h * 9 + Math.random() * 0.4;
+        const rr = 0.5 + h * 1.6;
+        at(Math.sin(a) * rr, Math.cos(a) * rr, -0.3 + h * 3.2);
+        spawn(tmp.x, tmp.y, tmp.z, 0, 1.2, 0, 0.35, c.setHSL((h + this.t * 0.5) % 1, 1, 0.6), 0.95);
+      }
+      aura = c.setHSL((this.t * 0.8) % 1, 1, 0.65).getHex();
+      auraScale = 4.6;
+    } else if (id === 'p-ub-fireworks') {
+      // Fireworks: shells go off all round the rider, each a ball of sparks in one colour that falls away
+      if (start || Math.random() < 0.09 * k + (start ? 1 : 0)) {
+        at((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3.5, 0.8 + Math.random() * 2.2);
+        const hue = Math.random();
+        for (let j = 0; j < 40; j++) {
+          const u = Math.random() * 2 - 1;
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(1 - u * u) * 5;
+          spawn(tmp.x, tmp.y, tmp.z, Math.cos(a) * r, u * 5, Math.sin(a) * r, 0.7 + Math.random() * 0.3, c.setHSL(hue + (Math.random() - 0.5) * 0.04, 1, 0.6), 0.9);
+        }
+      }
+      aura = 0xffd27a;
+    } else if (id === 'p-ub-blackhole') {
+      // Black Hole: sparks are pulled in from all round into the rider, in a dark violet swirl
+      for (let j = 0; j < Math.round(7 * k); j++) {
+        const u = Math.random() * 2 - 1;
+        const a = Math.random() * Math.PI * 2;
+        const rr = 2.6 + Math.random() * 0.8;
+        const ex = Math.cos(a) * Math.sqrt(1 - u * u);
+        const ez = Math.sin(a) * Math.sqrt(1 - u * u);
+        at(ex * rr, ez * rr, 0.95 + u * rr * 0.7);
+        const life = 0.55;
+        // straight in (plus a little swirl round)
+        const sw = 2.5;
+        const vin = rr / life;
+        const vx = -(L.fwd.x * ex + L.right.x * ez) * vin + (L.right.x * ex - L.fwd.x * ez) * sw;
+        const vz = -(L.fwd.z * ex + L.right.z * ez) * vin + (L.right.z * ex - L.fwd.z * ez) * sw;
+        spawn(tmp.x, tmp.y, tmp.z, vx, -u * rr * 0.7 / life, vz, life, c.setHSL(0.75 + Math.random() * 0.08, 1, 0.35 + Math.random() * 0.3), 1);
+      }
+      aura = 0x3a0a6a;
+      auraScale = 4.2 + Math.sin(this.t * 6) * 0.5;
+    }
     if (aura < 0) return;
     const am = L.aura.material as THREE.SpriteMaterial;
     am.color.setHex(aura);
@@ -819,7 +923,7 @@ export class View {
     L.aura.position.addScaledVector(VA, 0.7);
     L.aura.scale.setScalar(auraScale);
     L.aura.visible = true;
-    if (id === 'p-ub-nova') {
+    if (id === 'p-ub-nova' || id === 'p-ub-tornado' || id === 'p-ub-blackhole') {
       const rm = L.ring.material as THREE.MeshBasicMaterial;
       rm.color.setHex(aura);
       rm.opacity = k * L.ringFade;

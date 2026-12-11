@@ -43,6 +43,30 @@ export interface Uber {
   points: number;
   /** seconds it takes; landing earlier is a wipeout */
   time: number;
+  /** where it sits in the rider's own list (set when the player has put their Ubers on other buttons) */
+  ix?: number;
+}
+
+/**
+ * Which of a rider's Ubers each button does: order[slot] is the index into their own list. Ubers only move within
+ * their kind (the four quick ones among L1 R1 L2 R2, the two long ones between L1+L2 and R1+R2; L2+R2 stays), so an
+ * Uber look for quick Ubers still goes with the quick ones. Anything else is put back in the usual order.
+ */
+export const UBER_TIERS = [[0, 1, 2, 3], [4, 5], [6]];
+export function cleanUberOrder(order: number[] | undefined): number[] {
+  const out = [0, 1, 2, 3, 4, 5, 6];
+  if (!order) return out;
+  for (const tier of UBER_TIERS) {
+    const got = tier.map((s) => order[s]);
+    if (got.every((v) => tier.includes(v)) && new Set(got).size === tier.length) tier.forEach((s, i) => (out[s] = got[i]));
+  }
+  return out;
+}
+/** a rider with their Ubers on the buttons the player chose (each keeps its own index, for the Trick Book) */
+export function withUberOrder(r: Rider, order: number[] | undefined): Rider {
+  const o = cleanUberOrder(order);
+  if (o.every((v, i) => v === i)) return r;
+  return { ...r, ubers: o.map((ix) => r.ubers[ix] && { ...r.ubers[ix], ix }).filter(Boolean) as Uber[] };
 }
 
 export interface Rider {

@@ -2,7 +2,7 @@
 // localStorage, and in the cloud (Shoallhell account, game id `sx`) when signed in.
 import { COURSES } from './data/courses';
 import { defaultGear, GEAR } from './data/gear';
-import { RIDERS, riderById, STAT_KEYS, type Outfit, type Stats } from './data/riders';
+import { cleanUberOrder, RIDERS, riderById, STAT_KEYS, type Outfit, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
 import { cosmeticById, type Looks, type PowerSlot } from './data/cosmetics';
 
@@ -21,6 +21,8 @@ export interface Profile {
   looks: Record<string, Omit<Looks, 'powers'>>;
   powers: Partial<Record<PowerSlot, string>>;
   rider: string;
+  /** which Uber each button does, per rider (see withUberOrder); a rider without one has the usual order */
+  uberOrder?: Record<string, number[]>;
   /** names you gave your riders (riderId -> name); a rider without one goes by their own */
   names?: Record<string, string>;
   settings: { music: number; sfx: number; voice: boolean };
@@ -78,6 +80,7 @@ export function mergeProfiles(a: Profile, b: Profile): Profile {
   for (const src of [a, b]) for (const [r, list] of Object.entries(src.book)) out.book[r] = [...new Set([...(out.book[r] ?? []), ...list])];
   out.races = Math.max(a.races, b.races);
   out.upgrades = { ...(b.upgrades ?? {}), ...(a.upgrades ?? {}) };
+  out.uberOrder = { ...(b.uberOrder ?? {}), ...(a.uberOrder ?? {}) };
   out.coins = Math.max(a.coins ?? 0, b.coins ?? 0);
   out.owned = [...new Set([...(a.owned ?? []), ...(b.owned ?? [])])];
   out.looks = { ...(b.looks ?? {}), ...(a.looks ?? {}) };
@@ -172,6 +175,20 @@ export function upgrades(riderId: string): Partial<Stats> {
     }
   }
   return up;
+}
+/** which of a rider's Ubers each button does (their own list's index per button) */
+export function uberOrderFor(riderId: string): number[] {
+  return cleanUberOrder(profile.uberOrder?.[riderId]);
+}
+/** put this rider's Uber `ix` on button `slot` (the Uber that was there takes its old button) */
+export function setUberButton(riderId: string, slot: number, ix: number): void {
+  const o = uberOrderFor(riderId);
+  const was = o.indexOf(ix);
+  if (was < 0) return;
+  o[was] = o[slot];
+  o[slot] = ix;
+  profile.uberOrder ??= {};
+  profile.uberOrder[riderId] = cleanUberOrder(o);
 }
 /** what those points add to the rider's stats */
 export function upgradeStats(riderId: string): Partial<Stats> {

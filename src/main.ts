@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { audioInit, playMusic, quietRide, rideSound, say, setVolumes, settings, sfx } from './audio';
 import { COURSES, courseById, type EventKind } from './data/courses';
 import { gearById, gearFor, GEAR, STAT_CAP } from './data/gear';
-import { RIDERS, riderById, STAT_KEYS, STAT_NAMES, type Stats } from './data/riders';
+import { RIDERS, riderById, STAT_KEYS, STAT_NAMES, UBER_BUTTONS, UBER_TIERS, withUberOrder, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
 import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, SLOT_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
 import { avalancheLook, beastLook, cometLook, mineLook, paradeLook, snowballLook } from './render/cosmetics';
@@ -19,7 +19,7 @@ import { Tutorial } from './ui/tutorial';
 import { playCarnage, type CarnageRow } from './ui/carnage';
 import { smoothProxies } from './net/sync';
 import { View } from './render/view';
-import { bookPct, courseUnlocked, renameRider, riderName, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor } from './save';
+import { bookPct, courseUnlocked, renameRider, riderName, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor, uberOrderFor, setUberButton } from './save';
 import { fmtTime, Hud } from './ui/hud';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -211,7 +211,8 @@ function locker(riderId: string, back: () => void): void {
     <div class="title">Locker: <em id="lname">${esc(riderName(riderId))}</em></div>
     <div class="panel rename"><span class="hint">Name</span><input id="nm" maxlength="20" value="${esc(riderName(riderId))}" placeholder="${esc(r.name)}"><button class="smallbtn" data-name>Save</button><button class="smallbtn alt" data-rand>🎲 Random</button><button class="smallbtn ghost" data-reset>Reset</button></div>
     <div class="split"><div class="panel" id="gear"></div><div class="spacer"></div><div class="panel" id="looks"></div></div>
-    <div class="panel" id="ups" style="width:min(760px,96vw);margin-top:10px"></div>`, false);
+    <div class="panel" id="ups" style="width:min(760px,96vw);margin-top:10px"></div>
+    <div class="panel" id="ubtn" style="width:min(760px,96vw);margin-top:10px"></div>`, false);
   // renaming: type a name (or roll a random one, handy on a controller), Save; Reset goes back to their own
   const nameIn = d.querySelector('#nm') as HTMLInputElement;
   const setName = (n: string) => {
@@ -226,6 +227,13 @@ function locker(riderId: string, back: () => void): void {
     if (e.key === 'Enter') setName(nameIn.value);
     e.stopPropagation();
   });
+  /** redraw, staying where you had scrolled to */
+  const redraw = () => {
+    const y = d.scrollTop;
+    draw();
+    d.scrollTop = y;
+    requestAnimationFrame(() => (d.scrollTop = y));
+  };
   const draw = () => {
     const lo = loadout(riderId);
     view.showRider(riderId, lo.outfit, lo.gear, looksFor(riderId));
@@ -260,8 +268,25 @@ function locker(riderId: string, back: () => void): void {
       cur[k] = Math.max(0, (cur[k] ?? 0) + n);
       profile.upgrades[riderId] = cur;
       save();
-      draw();
+      redraw();
     };
+    // which Uber each button does: swap them round within their kind
+    const uo = uberOrderFor(riderId);
+    const KEYS = ['J', 'K', 'L', 'I', 'J+L', 'K+I', 'L+I'];
+    d.querySelector('#ubtn')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Uber buttons</h3><span class="hint">With XTREME lit, hold X (Shift) in the air and press the button. Swap which Uber each one does: the quick four among L1 R1 L2 R2, the long two between L1+L2 and R1+R2.</span></div>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:8px">${UBER_BUTTONS.map((b, slot) => {
+        const u = r.ubers[uo[slot]];
+        const tier = UBER_TIERS.find((t) => t.includes(slot)) ?? [slot];
+        return u ? `<div class="seat"><span class="who">X+${b} <span class="hint">(Shift+${KEYS[slot]})</span></span><span class="hint" style="flex:1;text-align:right;margin-right:8px">${esc(u.name)}</span>${tier.length > 1 ? `<button class="smallbtn" data-ub="${slot}">Change</button>` : ''}</div>` : '';
+      }).join('')}</div>`;
+    on(d, '[data-ub]', (el) => {
+      const slot = Number(el.dataset.ub);
+      const tier = UBER_TIERS.find((t) => t.includes(slot)) ?? [slot];
+      const cur = uberOrderFor(riderId)[slot];
+      setUberButton(riderId, slot, tier[(tier.indexOf(cur) + 1) % tier.length]);
+      save();
+      redraw();
+    });
     on(d, '[data-up]', (el) => spend(el.dataset.up as keyof typeof STAT_NAMES, 1));
     on(d, '[data-down]', (el) => spend(el.dataset.down as keyof typeof STAT_NAMES, -1));
     on(d, '[data-reset]', () => {
@@ -502,7 +527,8 @@ function trickBook(riderId: string, back: () => void = title): void {
   if (attract && view.sim !== attract) view.load(attract, 0, false);
   const r = riderById(riderId);
   const have = new Set(profile.book[riderId] ?? []);
-  const entries = bookFor(r);
+  // (Ubers listed on the buttons you put them on)
+  const entries = bookFor(withUberOrder(r, uberOrderFor(riderId)));
   const groups = ['Grabs', 'Spins', 'Flips', 'Rails', 'Ubers'] as const;
   const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
     <div class="title">Trick Book: <em>${esc(riderName(riderId))}</em> ${bookPct(riderId)}%</div>
@@ -519,12 +545,12 @@ function howTo(): void {
   const d = screen(`<button class="btn ghost back" data-back><span>◀ Back</span></button>
     <div class="title">How to <em>Play</em></div>
     <div class="panel" style="width:min(760px,94vw);font-size:15px;line-height:1.5">
-      <b class="x">On the snow</b><br>A/D or ←/→ carve · W tuck for speed · S brake · Space: hold to crouch, let go to jump (let go right at a ramp's lip to fly highest) · Shift boost · E use item · F with A or D shoves whoever is beside you on that side and knocks them down (not while crouched)<br><br>
+      <b class="x">On the snow</b><br>A/D or ←/→ carve · W tuck for speed · S brake · Space: hold to crouch, let go to jump (let go right at a ramp's lip to fly highest) · Shift boost · E use item · F with A or D shoves whoever is beside you on that side and knocks them down (not while crouched); landing a punch fills your boost bar<br><br>
       <b class="x">Wind up, then jump</b><br>Hold jump (A / Space) to crouch: the longer you crouch the higher you go, a tap barely leaves the snow and about half a second is a full jump. Landing takes the crouch away, so wind up again before the next one. While crouched you barely turn: the stick winds you up instead. Pull back for back flips, push forward for front flips, left or right for spins, then let go at the ramp's lip. A wound-up jump rotates fast in that direction (after a flip wind-up the stick only adds a small twist); an unwound jump spins and flips at half speed.<br><br>
       <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). A grab takes a moment to reach and only counts once you are holding it: a quick tap scores nothing. Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
       <b class="x">Riding switch</b><br>Land a spin facing the wrong way (180, 540, 900...) and you ride on switch: a skier goes backwards, looking over a shoulder, and a snowboarder rides with the other foot forward. Everything works exactly the same (steering, speed, jumps, spins, flips, grabs, rails, boost and items), and tricks landed switch are worth 10% more ("Switch Backside 360"). You stay switch until you turn round: land another 180, 540... or tap back (S / ↓ / stick back) quickly once on the snow to spin round to face forward. Holding back is still just a brake. Wipe out and you get up facing forward.<br><br>
       <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump off a rail just like off the snow: hold jump to crouch while you grind, wind up a spin or flip with the stick, and let go to pop off already turning that way. Ride off the end without jumping and you just drop down to the snow. Keep your balance while you grind: the meter shows which way you are tipping, so steer the other way to stay up (better Stability makes it easier). Tip too far and you slip off, losing that grind and your trick chain.<br><br>
-      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2 (keyboard J, K, L, I, J+L or K+I). Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones, and L2+R2 (L+I) is the really crazy one: the Cosmic Meltdown on a board, the Polar Vortex on skis. It is the longest of all, so save it for the biggest air. An Uber always plays to 100% (it only lands once it is done, so start it with air to spare). Hold its buttons past 100% for more points, and let go to end it: still in an Uber at touchdown is a wipeout. With enough air, fit in another once one ends: two or more in one jump multiply each other, so two quick ones beat one held for ages. Spins and flips keep going through them. XTREME only stays lit while you keep tricking: the bar counts down, and each trick fills it by how big it was (a rail tap barely moves it, an Uber with a double flip fills it right up). The longer you keep it, the less the bar holds: 15 seconds at first, 8 after half a minute, 6 after a minute. Wipe out and you lose XTREME.<br><br>
+      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2 (keyboard J, K, L, I, J+L or K+I). Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones, and L2+R2 (L+I) is the really crazy one: the Cosmic Meltdown on a board, the Polar Vortex on skis. It is the longest of all, so save it for the biggest air. In the Locker you can choose which Uber each button does: swap the quick four round L1 R1 L2 R2, and the long two between L1+L2 and R1+R2. An Uber always plays to 100% (it only lands once it is done, so start it with air to spare). Hold its buttons past 100% for more points, and let go to end it: still in an Uber at touchdown is a wipeout. With enough air, fit in another once one ends: two or more in one jump multiply each other, so two quick ones beat one held for ages. Spins and flips keep going through them. XTREME only stays lit while you keep tricking: the bar counts down, and each trick fills it by how big it was (a rail tap barely moves it, an Uber with a double flip fills it right up). The longer you keep it, the less the bar holds: 15 seconds at first, 8 after half a minute, 6 after a minute. Wipe out and you lose XTREME.<br><br>
       <b class="x">Three events on every course</b><br><b>Race</b>: first to the bottom wins (World Circuit races are clean: no items). <b>Showoff</b>: score as many trick points as you can before time runs out; the medal scores climb steeply on the later courses. <b>Carnage</b>: a race with every item where your tricks count too: every 10,000 points takes a second off your finishing time, so a big scorer who finishes second can still win.<br><br>
       <b class="x">Items</b><br>Smash the mystery gems. The further back you are, the wilder your luck: leaders get ❄️ snowballs, 🧊 ice patches, 🫧 bubbles and the 🎁 Decoy Gem (a fake gem dropped behind you); the middle gets 🧲 Snow Magnets, 🌙 Moon Boots, 🐧 Penguin Parades and 🚀 rockets; the back gets ⛄ avalanches, 🦍 yetis and 🌨️ blizzards on the leaders, and the ☄️ Frost Comet that arcs over everyone onto whoever is 1st. Only the very back can roll the 🦶 Yeti Rampage (become a giant yeti and flatten everyone at 150 km/h) or the 🌀 Snow Portal (swap places with a random rider ahead of you).<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y with the stick left or right shoves that way · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
@@ -682,6 +708,7 @@ function onlineMenu(): void {
 function myRiderArgs(): [string, number, string, string] {
   online.myLooks = looksFor(profile.rider);
   online.myUp = upgradeStats(profile.rider);
+  online.myUo = uberOrderFor(profile.rider);
   const lo = loadout(profile.rider);
   return [profile.rider, lo.outfit, lo.gear, account.user!.name];
 }
@@ -880,6 +907,7 @@ function lobby(): void {
         const lo = loadout(id);
         online.myLooks = looksFor(id);
         online.myUp = upgradeStats(id);
+        online.myUo = uberOrderFor(id);
         online.setRider(id, lo.outfit, lo.gear, account.user!.name);
         lobby();
       },
@@ -982,7 +1010,7 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
   const nBots = kind === 'career' ? (event === 'showoff' ? 3 : 5) : quick.bots;
   // World Circuit races are clean races; Carnage has every item
   const items = kind === 'career' ? event === 'carnage' : quick.items;
-  const me: Entrant = { riderId, name: riderName(riderId), outfit: 0, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId), looks: looksFor(riderId) };
+  const me: Entrant = { riderId, name: riderName(riderId), outfit: 0, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId), looks: looksFor(riderId), uberOrder: uberOrderFor(riderId) };
   const bots = botsFor([riderId], nBots, skill, prog);
   // you start in the middle of the pack
   const entrants = [...bots];
@@ -993,7 +1021,7 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
 
 function startOnline(m: StartMsg): void {
   const myId = account.user!.id;
-  const entrants = raceEntrants(m, myId, online.host).map((e) => (e.owner === myId ? { ...e, up: m.cfg.base ? undefined : upgradeStats(e.riderId), looks: looksFor(e.riderId) } : e));
+  const entrants = raceEntrants(m, myId, online.host).map((e) => (e.owner === myId ? { ...e, up: m.cfg.base ? undefined : upgradeStats(e.riderId), looks: looksFor(e.riderId), uberOrder: uberOrderFor(e.riderId) } : e));
   const sim = new Sim(courseById(m.cfg.course), m.cfg.event, m.cfg.items, entrants, m.seed);
   online.attach(sim, myId);
   online.onEvent = (e) => handleEvent(e);
@@ -1372,7 +1400,7 @@ function startTutorial(): void {
   audioInit();
   const riderId = profile.rider;
   const lo = loadout(riderId);
-  const me: Entrant = { riderId, name: riderName(riderId), outfit: 0, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId), looks: looksFor(riderId) };
+  const me: Entrant = { riderId, name: riderName(riderId), outfit: 0, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId), looks: looksFor(riderId), uberOrder: uberOrderFor(riderId) };
   const helperR = RIDERS.find((r) => r.id !== riderId)!;
   const helper: Entrant = { riderId: helperR.id, name: helperR.name, outfit: 0, gear: gearFor(helperR.discipline)[0].id, local: true, human: false, bot: true, skill: 0.3 };
   const sim = new Sim(courseById('sunpeak'), 'race', true, [me, helper], Math.floor(Math.random() * 1e9));

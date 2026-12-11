@@ -3,7 +3,7 @@
 // moved by network snapshots (net/online.ts).
 import type { Course, EventKind } from '../data/courses';
 import { withGear } from '../data/gear';
-import { riderById, UBER_BITS, type Rider, type Stats } from '../data/riders';
+import { riderById, UBER_BITS, withUberOrder, type Rider, type Stats } from '../data/riders';
 import { GRAB_NAMES, GRAB_POINTS, resolveGrab, spinPoints, XTREME } from '../data/tricks';
 
 /** seconds XTREME lasts after your last trick */
@@ -264,6 +264,8 @@ export interface Entrant {
   /** the stats the rider's spent upgrade points add (online, every player's own, passed on by the host) */
   up?: Partial<Stats>;
   looks?: Looks;
+  /** which of the rider's Ubers each button does (see withUberOrder) */
+  uberOrder?: number[];
 }
 
 const G_AIR = 15;
@@ -345,7 +347,7 @@ export class Sim {
     this.boxTaken = this.track.boxes.map((b) => new Float32Array(b.xs.length));
     const n = entrants.length;
     entrants.forEach((e, i) => {
-      const rider = riderById(e.riderId);
+      const rider = withUberOrder(riderById(e.riderId), e.uberOrder);
       const row = Math.floor(i / 4);
       const col = i % 4;
       const x = (col - 1.5) * 3.2 + (row % 2) * 1.6;
@@ -603,7 +605,11 @@ export class Sim {
         const dx = (o.x - r.x) * shoveSide;
         // (heights above each one's own snow: on a banked slope the snow beside you can be metres higher or lower)
         const up = (q: RState) => q.y - this.track.groundY(q.s, q.x);
-        if (Math.abs(o.s - r.s) < 3 && dx > -0.4 && dx < 3.2 && Math.abs(up(o) - up(r)) < 1.6) this.applyHit(o, 'shove', r);
+        if (Math.abs(o.s - r.s) < 3 && dx > -0.4 && dx < 3.2 && Math.abs(up(o) - up(r)) < 1.6) {
+          this.applyHit(o, 'shove', r);
+          // landing a punch fills your boost right up
+          r.boost = 1;
+        }
       }
     }
     r.shoveWas = inp.shove;
@@ -1223,7 +1229,7 @@ export class Sim {
       const u = r.rider.ubers[run.slot];
       uberPts += u.points * (1 + Math.max(0, run.p - 1) * UBER_EXTRA);
       uberNames.push(u.name);
-      book.push(`u${run.slot}`);
+      book.push(`u${u.ix ?? run.slot}`);
     }
     if (uberNames.length > 1) parts.push(`${['', '', 'Double', 'Triple', 'Quadruple'][uberNames.length] ?? 'Mega'} Uber (${uberNames.join(' + ')})`);
     else if (uberNames.length) parts.push(uberNames[0]);
