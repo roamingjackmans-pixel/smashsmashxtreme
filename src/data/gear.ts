@@ -8,7 +8,7 @@ export interface Gear {
   discipline: Discipline;
   /** golds this rider needs (of their six) */
   golds: number;
-  /** added to the rider's stats (a stat never goes past 12) */
+  /** added to the rider's stats (a stat never goes past STAT_CAP) */
   bonus: Partial<Stats>;
   color: number;
   stripe: number;
@@ -34,10 +34,12 @@ export const gearById = (id: string): Gear | undefined => GEAR.find((g) => g.id 
 export const gearFor = (d: Discipline): Gear[] => GEAR.filter((g) => g.discipline === d);
 export const defaultGear = (d: Discipline): string => (d === 'board' ? 'b-plank' : 's-rent');
 
+/** no stat goes past this, with gear and upgrades */
+export const STAT_CAP = 15;
 export function withGear(base: Stats, gearId: string | undefined, up?: Partial<Stats>): Stats {
   const g = gearId ? gearById(gearId) : undefined;
   const out = { ...base };
-  if (up) for (const [k, v] of Object.entries(up)) out[k as keyof Stats] = Math.min(12, out[k as keyof Stats] + (v ?? 0));
-  if (g) for (const [k, v] of Object.entries(g.bonus)) out[k as keyof Stats] = Math.min(12, out[k as keyof Stats] + (v ?? 0));
+  if (up) for (const [k, v] of Object.entries(up)) out[k as keyof Stats] = Math.min(STAT_CAP, out[k as keyof Stats] + (v ?? 0));
+  if (g) for (const [k, v] of Object.entries(g.bonus)) out[k as keyof Stats] = Math.min(STAT_CAP, out[k as keyof Stats] + (v ?? 0));
   return out;
 }

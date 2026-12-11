@@ -140,13 +140,13 @@ export function loadout(riderId: string): { gear: string; outfit: number } {
   return { gear, outfit };
 }
 /**
- * Upgrade points, earned per event with each rider: bronze 3, silver 3 more, gold the last 4, so every event is worth
- * 10 and a straight gold pays all 10 at once (6 events: up to 60). Each point is a small step on one of that rider's
- * stats (0.2, so a gold's 10 points are worth +2), at most 15 points (+3) in any one stat.
+ * Upgrade points, earned per event with each rider: bronze 1, silver 3, gold 6 (a straight gold pays all 6; 8 courses x
+ * 3 events: up to 144). Each point is +0.1 on one of that rider's stats (all 144: +14.4 in all), at most 60 points (+6)
+ * in any one stat.
  */
-export const MEDAL_POINTS = [0, 3, 6, 10];
-export const POINT_VALUE = 0.2;
-export const MAX_PER_STAT = 15;
+export const MEDAL_POINTS = [0, 1, 3, 6];
+export const POINT_VALUE = 0.1;
+export const MAX_PER_STAT = 60;
 export function upgradePoints(riderId: string): { earned: number; spent: number; left: number } {
   const earned = Object.values(profile.medals[riderId] ?? {}).reduce((a, m) => a + (MEDAL_POINTS[m] ?? 0), 0);
   const spent = Object.values(upgrades(riderId)).reduce((a, b) => a + (b ?? 0), 0);
@@ -157,11 +157,18 @@ export function upgrades(riderId: string): Partial<Stats> {
   const up: Partial<Stats> = {};
   for (const k of STAT_KEYS) up[k] = Math.max(0, Math.min(MAX_PER_STAT, Math.round(profile.upgrades[riderId]?.[k] ?? 0)));
   const earned = Object.values(profile.medals[riderId] ?? {}).reduce((a, m) => a + (MEDAL_POINTS[m] ?? 0), 0);
-  let over = Object.values(up).reduce((a, b) => a + (b ?? 0), 0) - earned;
-  for (const k of [...STAT_KEYS].reverse()) {
-    while (over > 0 && (up[k] ?? 0) > 0) {
-      up[k] = (up[k] ?? 0) - 1;
-      over--;
+  // more spent than earned (points are worth less than they were): scale the whole build down to fit, keeping its shape
+  const total = Object.values(up).reduce((a, b) => a + (b ?? 0), 0);
+  if (total > earned) {
+    const k = earned / total;
+    for (const s of STAT_KEYS) up[s] = Math.floor((up[s] ?? 0) * k);
+    let left = earned - Object.values(up).reduce((a, b) => a + (b ?? 0), 0);
+    for (const s of STAT_KEYS) {
+      if (left <= 0) break;
+      if ((profile.upgrades[riderId]?.[s] ?? 0) > (up[s] ?? 0)) {
+        up[s] = (up[s] ?? 0) + 1;
+        left--;
+      }
     }
   }
   return up;

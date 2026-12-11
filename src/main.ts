@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { audioInit, playMusic, quietRide, rideSound, say, setVolumes, settings, sfx } from './audio';
 import { COURSES, courseById, type EventKind } from './data/courses';
-import { gearById, gearFor, GEAR } from './data/gear';
+import { gearById, gearFor, GEAR, STAT_CAP } from './data/gear';
 import { RIDERS, riderById, STAT_KEYS, STAT_NAMES, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
 import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, SLOT_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
@@ -165,7 +165,7 @@ function pickRider(next: (id: string) => void, heading: string, back: () => void
       ${STAT_KEYS.map((k) => {
         const base = r.stats[k];
         const plus = Math.round((((g?.bonus[k] ?? 0) as number) + (upgradeStats(sel)[k] ?? 0)) * 10) / 10;
-        return `<div class="stat"><span>${STAT_NAMES[k]}</span><div class="bar"><b style="width:${Math.min(100, ((base + plus) / 12) * 100)}%"></b><i style="width:${(base / 12) * 100}%"></i></div><span>${base}${plus ? `<span style="color:var(--yellow)">+${plus}</span>` : ''}</span></div>`;
+        return `<div class="stat"><span>${STAT_NAMES[k]}</span><div class="bar"><b style="width:${Math.min(100, ((base + plus) / STAT_CAP) * 100)}%"></b><i style="width:${(base / STAT_CAP) * 100}%"></i></div><span>${base}${plus ? `<span style="color:var(--yellow)">+${plus}</span>` : ''}</span></div>`;
       }).join('')}
       <div class="hint" style="margin-top:6px">${esc(g?.name ?? '')} · ${esc(r.outfits[lo.outfit].name)} outfit · Trick Book ${bookPct(sel)}%</div>`;
     on(d, '[data-r]', (el) => {
@@ -247,12 +247,12 @@ function locker(riderId: string, back: () => void): void {
     const pts = upgradePoints(riderId);
     const up = upgrades(riderId);
     const gb = gearById(lo.gear)?.bonus ?? {};
-    d.querySelector('#ups')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Upgrades: <span style="color:var(--yellow)">${pts.left}</span> point${pts.left === 1 ? '' : 's'} to spend</h3><span class="hint">Each event with ${esc(riderName(riderId).split(' ')[0])}: bronze 3 points, silver 3 more, gold the last 4 (${pts.earned} earned so far)</span></div>
+    d.querySelector('#ups')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Upgrades: <span style="color:var(--yellow)">${pts.left}</span> point${pts.left === 1 ? '' : 's'} to spend</h3><span class="hint">Each event with ${esc(riderName(riderId).split(' ')[0])}: bronze 1 point, silver 3, gold 6, each worth +0.1 (${pts.earned} earned so far)</span></div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">${STAT_KEYS.map((k) => {
         const p = up[k] ?? 0;
-        const total = Math.min(12, r.stats[k] + ((gb[k] ?? 0) as number) + p * POINT_VALUE);
-        return `<div class="seat" style="flex-wrap:wrap"><span class="who">${STAT_NAMES[k]} ${total.toFixed(1)}${p ? `<span style="color:var(--yellow)"> (+${(p * POINT_VALUE).toFixed(1)})</span>` : ''}</span><button class="smallbtn alt" data-down="${k}" ${p > 0 ? '' : 'disabled'}>−</button><button class="smallbtn" data-up="${k}" ${pts.left > 0 && p < MAX_PER_STAT && total < 12 ? '' : 'disabled'}>+</button>
-          <div class="bar" style="flex-basis:100%;height:8px;margin-top:4px"><b style="width:${(total / 12) * 100}%"></b><i style="width:${(r.stats[k] / 12) * 100}%"></i></div></div>`;
+        const total = Math.min(STAT_CAP, r.stats[k] + ((gb[k] ?? 0) as number) + p * POINT_VALUE);
+        return `<div class="seat" style="flex-wrap:wrap"><span class="who">${STAT_NAMES[k]} ${total.toFixed(1)}${p ? `<span style="color:var(--yellow)"> (+${(p * POINT_VALUE).toFixed(1)})</span>` : ''}</span><button class="smallbtn alt" data-down="${k}" ${p > 0 ? '' : 'disabled'}>−</button><button class="smallbtn" data-up="${k}" ${pts.left > 0 && p < MAX_PER_STAT && total < STAT_CAP - 1e-6 ? '' : 'disabled'}>+</button>
+          <div class="bar" style="flex-basis:100%;height:8px;margin-top:4px"><b style="width:${(total / STAT_CAP) * 100}%"></b><i style="width:${(r.stats[k] / STAT_CAP) * 100}%"></i></div></div>`;
       }).join('')}</div>
       ${pts.spent ? '<button class="smallbtn alt" data-reset style="margin-top:6px">Take all the points back</button>' : ''}`;
     const spend = (k: keyof typeof STAT_NAMES, n: number) => {
@@ -522,7 +522,7 @@ function howTo(): void {
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y with the stick left or right shoves that way · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>
       <b class="x">Stick flicks</b><br>In the air, flick the left stick quickly to add a fast quarter turn that way. If a clean landing is within a quarter turn, the flick snaps you onto it, so a slow flip or spin that won't quite make it can be saved with a flick the right way.<br><br>
       <b class="x">Coins and the Store</b><br>Races pay coins by place (1st 500, 2nd 250, 3rd 100) and showoffs by medal (gold 500, silver 250, bronze 100). Spend them in the Store on crazy boards and skis, hats and helmets, clothes, accessories and power looks (your snowballs as fireballs, your rampage as a T-Rex...). Looks are per rider; power looks are yours everywhere, and other players see them. Looks never change stats: better boards and skis still come from gold medals.<br><br>
-      <b class="x">Medals and upgrades</b><br>Golds (all riders together) unlock riders and courses. Each rider unlocks better boards or skis with their own golds only (1, 2, 3, 4 and all 6). Medals also earn that rider upgrade points for their stats, spent in the Locker: on each event bronze gives 3, silver 3 more and gold the last 4 (a straight gold gives all 10). Starters get little air and slow spins; upgrades and better gear fix that.
+      <b class="x">Medals and upgrades</b><br>Golds (all riders together) unlock riders and courses. Each rider unlocks better boards or skis with their own golds only (1, 2, 3, 4 and all 6). Medals also earn that rider upgrade points for their stats, spent in the Locker: on each event bronze gives 1, silver 3 and gold 6, each point +0.1 on a stat of your choice, up to +6 on any one stat. Stats go up to 15. Starters get little air and slow spins; upgrades and better gear fix that.
     </div>`);
   on(d, '[data-back]', title);
 }
@@ -944,13 +944,13 @@ function botsFor(exclude: string[], n: number, skill: number, prog = 0.3): Entra
   return out;
 }
 
-/** a bot's spent upgrade points: up to 60 as you progress, a few at a time round its stats (best ones first) */
+/** a bot's spent upgrade points: up to +12 in all as you progress, a few at a time round its stats (best ones first) */
 function botUpgrades(riderId: string, prog: number): Partial<Stats> {
   const r = riderById(riderId);
-  let pts = Math.round(Math.max(0, Math.min(1, prog)) * 60);
+  let pts = Math.round((Math.max(0, Math.min(1, prog)) * 12) / POINT_VALUE);
   const order = [...STAT_KEYS].sort((a, b) => r.stats[b] - r.stats[a]);
   const spent: Partial<Record<keyof Stats, number>> = {};
-  for (let k = 0; pts > 0 && k < 200; k++) {
+  for (let k = 0; pts > 0 && k < 1000; k++) {
     const s = order[k % order.length];
     if ((spent[s] ?? 0) >= MAX_PER_STAT) continue;
     spent[s] = (spent[s] ?? 0) + 1;
