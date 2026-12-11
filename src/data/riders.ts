@@ -32,7 +32,7 @@ export interface Outfit {
  * Every rider has six Ubers, in button order: X + L1, R1, L2, R2, then the long two, L1+L2 and R1+R2 (UBER_BUTTONS).
  * In all of them the board or skis come off the feet for something daft, and must be back on before the landing.
  */
-export type UberAnim = 'boardSpin' | 'helicopter' | 'superman' | 'guitar' | 'splits' | 'moonwalk' | 'handstand' | 'cannonball' | 'tornado' | 'surfer' | 'mayhem';
+export type UberAnim = 'boardSpin' | 'helicopter' | 'superman' | 'guitar' | 'splits' | 'moonwalk' | 'handstand' | 'cannonball' | 'tornado' | 'surfer' | 'mayhem' | 'pogo' | 'carpet' | 'bronco';
 export const UBER_BUTTONS = ['L1', 'R1', 'L2', 'R2', 'L1+L2', 'R1+R2', 'L2+R2'];
 /** grab bits for each Uber slot (see data/tricks.ts) */
 export const UBER_BITS = [1, 2, 4, 8, 5, 10, 12];
@@ -45,28 +45,56 @@ export interface Uber {
   time: number;
   /** where it sits in the rider's own list (set when the player has put their Ubers on other buttons) */
   ix?: number;
+  /** a Store Uber's id (any rider can do it once it is bought) */
+  id?: string;
 }
 
 /**
- * Which of a rider's Ubers each button does: order[slot] is the index into their own list. Ubers only move within
- * their kind (the four quick ones among L1 R1 L2 R2, the two long ones between L1+L2 and R1+R2; L2+R2 stays), so an
- * Uber look for quick Ubers still goes with the quick ones. Anything else is put back in the usual order.
+ * Uber tricks from the Store: bought once, then any rider can put them on a button of their kind (the quick four,
+ * the long two, or the crazy one). Worth the same as the riders' own Ubers of that kind: new moves, not more points.
+ */
+export interface ShopUber extends Uber {
+  id: string;
+  /** 0 quick (L1 R1 L2 R2), 1 long (L1+L2, R1+R2), 2 crazy (L2+R2) */
+  tier: number;
+  price: number;
+  blurb: string;
+}
+export const SHOP_UBERS: ShopUber[] = [
+  { id: 'ub-pogo', name: 'Pogo Stick', anim: 'pogo', points: 3600, time: 1.35, tier: 0, price: 1500, blurb: 'Stand the gear on end and boing about on it like a pogo stick.' },
+  { id: 'ub-carpet', name: 'Magic Carpet', anim: 'carpet', points: 6200, time: 2.1, tier: 1, price: 3500, blurb: 'Sit on your gear like a flying carpet and float round in a lazy circle, waving to the crowd.' },
+  { id: 'ub-bronco', name: 'Bucking Bronco', anim: 'bronco', points: 12000, time: 2.5, tier: 2, price: 6500, blurb: 'Ride your gear like a wild horse: it bucks, spins and throws you clean over it.' },
+];
+export const shopUber = (id: string | undefined): ShopUber | undefined => (id ? SHOP_UBERS.find((u) => u.id === id) : undefined);
+/** what a button does: one of the rider's own Ubers (its index) or a Store Uber (its id) */
+export type UberPick = number | string;
+
+/**
+ * Which Uber each button does: order[slot] is an index into the rider's own list, or a Store Uber's id. Ubers only
+ * go on buttons of their kind (the four quick ones among L1 R1 L2 R2, the two long ones between L1+L2 and R1+R2, the
+ * crazy one on L2+R2), each once. A kind that breaks that is put back in the usual order.
  */
 export const UBER_TIERS = [[0, 1, 2, 3], [4, 5], [6]];
-export function cleanUberOrder(order: number[] | undefined): number[] {
-  const out = [0, 1, 2, 3, 4, 5, 6];
+export function cleanUberOrder(order: UberPick[] | undefined): UberPick[] {
+  const out: UberPick[] = [0, 1, 2, 3, 4, 5, 6];
   if (!order) return out;
-  for (const tier of UBER_TIERS) {
+  UBER_TIERS.forEach((tier, k) => {
     const got = tier.map((s) => order[s]);
-    if (got.every((v) => tier.includes(v)) && new Set(got).size === tier.length) tier.forEach((s, i) => (out[s] = got[i]));
-  }
+    const fits = (v: UberPick) => (typeof v === 'number' ? tier.includes(v) : shopUber(v)?.tier === k);
+    if (got.every(fits) && new Set(got).size === tier.length) tier.forEach((s, i) => (out[s] = got[i]));
+  });
   return out;
 }
-/** a rider with their Ubers on the buttons the player chose (each keeps its own index, for the Trick Book) */
-export function withUberOrder(r: Rider, order: number[] | undefined): Rider {
+/** a rider with their Ubers on the buttons the player chose (their own keep their index, for the Trick Book) */
+export function withUberOrder(r: Rider, order: UberPick[] | undefined): Rider {
   const o = cleanUberOrder(order);
   if (o.every((v, i) => v === i)) return r;
-  return { ...r, ubers: o.map((ix) => r.ubers[ix] && { ...r.ubers[ix], ix }).filter(Boolean) as Uber[] };
+  const one = (v: UberPick): Uber | undefined => {
+    if (typeof v === 'number') return r.ubers[v] && { ...r.ubers[v], ix: v };
+    const u = shopUber(v);
+    return u && { name: u.name, anim: u.anim, points: u.points, time: u.time, id: u.id };
+  };
+  return { ...r, ubers: o.map(one).filter(Boolean) as Uber[] };
 }
 
 export interface Rider {

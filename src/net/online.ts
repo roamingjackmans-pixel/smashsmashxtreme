@@ -6,7 +6,7 @@
 import type { Socket } from 'socket.io-client';
 import type { EventKind } from '../data/courses';
 import type { Looks } from '../data/cosmetics';
-import type { Stats } from '../data/riders';
+import type { Stats, UberPick } from '../data/riders';
 import type { Entrant, RState, Sim, SimEvent, Tally } from '../game/sim';
 import { getToken, serverBase } from './api';
 import { applyState, HostClock, packState, SEND_HZ } from './sync';
@@ -58,7 +58,7 @@ type Msg =
   | { k: 'end'; results: Result[]; tallies?: Tally[] }
   | { k: 'tally'; r: number; t: Tally }
   | { k: 'lobby' }
-  | { k: 'looks'; looks?: Looks; up?: Partial<Stats>; uo?: number[] };
+  | { k: 'looks'; looks?: Looks; up?: Partial<Stats>; uo?: UberPick[] };
 
 export class Online {
   socket: Socket | null = null;
@@ -80,8 +80,8 @@ export class Online {
   myUp: Partial<Stats> | undefined;
   private upBy = new Map<string, Partial<Stats>>();
   /** which Uber each button does, mine and each player's (every game simulates every rider with them) */
-  myUo: number[] | undefined;
-  private uoBy = new Map<string, number[]>();
+  myUo: UberPick[] | undefined;
+  private uoBy = new Map<string, UberPick[]>();
   private sendT = 0;
   /** each game sends the run stats of the riders it owns now and then (they are shown at the end) */
   private tallyT = 0;

@@ -48,7 +48,7 @@ export function bookFor(r: Rider): BookEntry[] {
   out.push({ id: 'r-grind', name: 'Rail Grind', group: 'Rails', points: 200 });
   out.push({ id: 'r-long', name: 'Long Grind (3 seconds)', group: 'Rails', points: 800 });
   out.push({ id: 'r-spin', name: 'Spin off a Rail', group: 'Rails', points: 400 });
-  r.ubers.forEach((u, i) => out.push({ id: `u${u.ix ?? i}`, name: `${u.name} (X+${UBER_BUTTONS[i]})`, group: 'Ubers', points: u.points }));
+  r.ubers.forEach((u, i) => out.push({ id: u.id ?? `u${u.ix ?? i}`, name: `${u.name} (X+${UBER_BUTTONS[i]})`, group: 'Ubers', points: u.points }));
   return out;
 }
 

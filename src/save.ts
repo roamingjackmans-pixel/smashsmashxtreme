@@ -2,7 +2,7 @@
 // localStorage, and in the cloud (Shoallhell account, game id `sx`) when signed in.
 import { COURSES } from './data/courses';
 import { defaultGear, GEAR } from './data/gear';
-import { cleanUberOrder, RIDERS, riderById, STAT_KEYS, type Outfit, type Stats } from './data/riders';
+import { cleanUberOrder, RIDERS, riderById, shopUber, STAT_KEYS, UBER_TIERS, type Outfit, type Stats, type UberPick } from './data/riders';
 import { bookFor } from './data/tricks';
 import { cosmeticById, type Looks, type PowerSlot } from './data/cosmetics';
 
@@ -22,7 +22,9 @@ export interface Profile {
   powers: Partial<Record<PowerSlot, string>>;
   rider: string;
   /** which Uber each button does, per rider (see withUberOrder); a rider without one has the usual order */
-  uberOrder?: Record<string, number[]>;
+  uberOrder?: Record<string, UberPick[]>;
+  /** the old Uber looks (flares on Ubers) were taken out of the Store and paid back */
+  ubRefunded?: boolean;
   /** names you gave your riders (riderId -> name); a rider without one goes by their own */
   names?: Record<string, string>;
   settings: { music: number; sfx: number; voice: boolean };
@@ -38,12 +40,26 @@ export function freshProfile(): Profile {
   return { v: 1, medals: {}, best: {}, book: {}, gear: {}, upgrades: {}, coins: 0, owned: [], looks: {}, powers: {}, rider: 'roxy', settings: { music: 0.55, sfx: 0.8, voice: true }, updated: 0, races: 0 };
 }
 
+/** the old Uber looks and what they cost: gone from the Store, so anyone who bought one gets the coins back (once) */
+const UBER_LOOK_PRICES: Record<string, number> = { 'p-ub-bubbles': 100, 'p-ub-frost': 150, 'p-ub-comet': 200, 'p-ub-zap': 300, 'p-ub-ghost': 500, 'p-ub-hearts': 700, 'p-ub-orbit': 1050, 'p-ub-galaxy': 1550, 'p-ub-tornado': 2300, 'p-ub-fireworks': 3400, 'p-ub-blackhole': 5050, 'p-ub-nova': 7500 };
+export function retireUberLooks(p: Profile): Profile {
+  const old = (p.owned ?? []).filter((id) => id in UBER_LOOK_PRICES);
+  if (!p.ubRefunded) {
+    p.coins = (p.coins ?? 0) + old.reduce((a, id) => a + UBER_LOOK_PRICES[id], 0);
+    p.ubRefunded = true;
+  }
+  p.owned = (p.owned ?? []).filter((id) => !(id in UBER_LOOK_PRICES));
+  const pw = (p.powers ?? {}) as Record<string, string>;
+  for (const k of ['uber1', 'uber2', 'uber3']) delete pw[k];
+  return p;
+}
+
 export let profile: Profile = load();
 
 function load(): Profile {
   try {
     const p = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY) || 'null');
-    if (p && p.v === 1) return { ...freshProfile(), ...p };
+    if (p && p.v === 1) return retireUberLooks({ ...freshProfile(), ...p });
   } catch {
     /* none */
   }
@@ -64,7 +80,7 @@ export function save(): void {
   onSave?.();
 }
 export function replaceProfile(p: Profile): void {
-  profile = { ...freshProfile(), ...p };
+  profile = retireUberLooks({ ...freshProfile(), ...p });
   save();
 }
 
@@ -86,6 +102,7 @@ export function mergeProfiles(a: Profile, b: Profile): Profile {
   out.looks = { ...(b.looks ?? {}), ...(a.looks ?? {}) };
   out.powers = { ...(b.powers ?? {}), ...(a.powers ?? {}) };
   out.names = { ...(b.names ?? {}), ...(a.names ?? {}) };
+  out.ubRefunded = !!(a.ubRefunded || b.ubRefunded);
   return out;
 }
 
@@ -176,17 +193,34 @@ export function upgrades(riderId: string): Partial<Stats> {
   }
   return up;
 }
-/** which of a rider's Ubers each button does (their own list's index per button) */
-export function uberOrderFor(riderId: string): number[] {
-  return cleanUberOrder(profile.uberOrder?.[riderId]);
+/** which Uber each button does for a rider: their own list's index, or a Store Uber's id (only ones you own) */
+export function uberOrderFor(riderId: string): UberPick[] {
+  const o = cleanUberOrder(profile.uberOrder?.[riderId]);
+  for (const tier of UBER_TIERS) for (const s of tier) if (typeof o[s] === 'string' && !profile.owned.includes(o[s] as string)) o[s] = freeOwn(o, tier);
+  return o;
 }
-/** put this rider's Uber `ix` on button `slot` (the Uber that was there takes its old button) */
-export function setUberButton(riderId: string, slot: number, ix: number): void {
+/** one of the rider's own Ubers of this kind that is on none of its buttons */
+function freeOwn(o: UberPick[], tier: number[]): number {
+  return tier.find((ix) => !tier.some((s) => o[s] === ix)) ?? tier[0];
+}
+/** the Ubers that can go on a button: the rider's own of its kind, then the Store ones of that kind you own */
+export function uberChoices(slot: number): UberPick[] {
+  const k = UBER_TIERS.findIndex((t) => t.includes(slot));
+  return [...UBER_TIERS[k], ...profile.owned.filter((id) => shopUber(id)?.tier === k)];
+}
+/** put an Uber on button `slot`: if it is already on another of its kind's buttons the two swap; else it replaces */
+export function setUberButton(riderId: string, slot: number, pick: UberPick): void {
   const o = uberOrderFor(riderId);
-  const was = o.indexOf(ix);
-  if (was < 0) return;
-  o[was] = o[slot];
-  o[slot] = ix;
+  const was = o.indexOf(pick);
+  if (was >= 0) o[was] = o[slot];
+  o[slot] = pick;
+  profile.uberOrder ??= {};
+  profile.uberOrder[riderId] = cleanUberOrder(o);
+}
+/** take a Store Uber off this rider's buttons (their own Uber goes back on) */
+export function takeOffUber(riderId: string, id: string): void {
+  const o = uberOrderFor(riderId);
+  for (const tier of UBER_TIERS) for (const s of tier) if (o[s] === id) o[s] = freeOwn(o, tier);
   profile.uberOrder ??= {};
   profile.uberOrder[riderId] = cleanUberOrder(o);
 }

@@ -347,6 +347,8 @@ const M1 = new THREE.Matrix4();
 const M2 = new THREE.Matrix4();
 const M3 = new THREE.Matrix4();
 const E1 = new THREE.Euler();
+const E2 = new THREE.Euler();
+const V4 = new THREE.Vector3();
 const ZAX = new THREE.Vector3(0, 0, 1);
 const XAX = new THREE.Vector3(1, 0, 0);
 const smooth = (x: number) => x * x * (3 - 2 * x);
@@ -871,7 +873,7 @@ export class RiderModel {
     sp.rotation.set(C.pitch * cs, C.yaw + p.spin + swY + this.grindK * (Math.PI / 2), C.roll * cs, 'YXZ');
     sp.rotation.x += p.flip * yw;
     this.body.position.set(0, -0.9, 0);
-    this.body.rotation.set(0, ski ? 0 : Math.PI / 2, 0);
+    this.body.rotation.set(0, ski ? 0 : Math.PI / 2, 0, 'XYZ');
     this.armL.rotation.set(C.aLx, C.aLy, C.aLz);
     this.armR.rotation.set(C.aRx, C.aRy, C.aRz);
     this.foreL.rotation.set(C.fL, 0, 0);
@@ -927,7 +929,7 @@ export class RiderModel {
   /** the parts an Uber moves, as the rider's own pose left them */
   private limbSave = new Float32Array(14 * 3);
   private limbs(): THREE.Object3D[] {
-    return [this.armL, this.armR, this.foreL, this.foreR, this.thighL, this.thighR, this.shinL, this.shinR, this.head, this.body];
+    return [this.armL, this.armR, this.foreL, this.foreR, this.thighL, this.thighR, this.shinL, this.shinR, this.head, this.body, this.torso];
   }
   private saveLimbs(): void {
     const L = this.limbs();
@@ -936,7 +938,9 @@ export class RiderModel {
       this.limbSave[i * 3 + 1] = o.rotation.y;
       this.limbSave[i * 3 + 2] = o.rotation.z;
     });
-    this.limbSave[L.length * 3] = this.body.position.z;
+    this.limbSave[L.length * 3] = this.body.position.x;
+    this.limbSave[L.length * 3 + 1] = this.body.position.y;
+    this.limbSave[L.length * 3 + 2] = this.body.position.z;
   }
   /** s of the Uber's moves, the rest the rider's own pose */
   private blendLimbs(s: number): void {
@@ -946,8 +950,9 @@ export class RiderModel {
       const r = o.rotation;
       r.set(S[i * 3] + (r.x - S[i * 3]) * s, S[i * 3 + 1] + (r.y - S[i * 3 + 1]) * s, S[i * 3 + 2] + (r.z - S[i * 3 + 2]) * s);
     });
-    const z0 = S[L.length * 3];
-    this.body.position.z = z0 + (this.body.position.z - z0) * s;
+    const P = this.body.position;
+    const n = L.length * 3;
+    P.set(S[n] + (P.x - S[n]) * s, S[n + 1] + (P.y - S[n + 1]) * s, S[n + 2] + (P.z - S[n + 2]) * s);
   }
 
   /** the board or skis on their way back from an Uber: k of the way from where the trick has them to under the feet,
@@ -1058,6 +1063,20 @@ export class RiderModel {
       this.thighL.rotation.x = a;
       this.thighR.rotation.x = b;
     };
+    // where the gear pose is given: 'own' the rider's space before the Uber turned them (it stays put while they
+    // tumble), 'body' the body's own space (held: it goes wherever the body goes; z is the way they face), 'base' the
+    // body's space without the Uber's moves of the body (it turns with the rider's spins but not their own flips)
+    let gf: 'own' | 'body' | 'base' = 'own';
+    const yaw0 = ski ? 0 : Math.PI / 2;
+    // turn the body about a point h up from its feet (its own pitch px and roll pz), and lift it by up
+    const bodyTurn = (px: number, pz: number, h: number, up = 0) => {
+      this.body.rotation.set(px, yaw0, pz, 'YXZ');
+      V4.set(0, h, 0).applyEuler(E2.set(px, yaw0, pz, 'YXZ'));
+      this.body.position.set(-V4.x, -0.9 + h - V4.y + up, -V4.z);
+      // shoulders and head square to the hips (a boarder's riding twist taken out)
+      this.torso.rotation.set(0, 0, 0, 'YXZ');
+      this.head.rotation.set(0, 0, 0, 'YXZ');
+    };
     switch (u.anim) {
       case 'boardSpin':
         // the board orbits the rider's waist while they tuck
@@ -1159,6 +1178,76 @@ export class RiderModel {
         gp.set(0, -0.3 * s, 0.6 * s);
         E1.set(0, 0, 0);
         break;
+      case 'pogo': {
+        // the gear stood on end between the legs, hands on top, feet either side of its tail: boing, boing, boing,
+        // the stick hitting the bottom of each bounce as the knees take it, turning round as they go
+        gf = 'body';
+        const b = Math.abs(Math.sin(now * 8));
+        bodyTurn(0.18 * s, 0, 0.9, b * 0.45 * s);
+        sp.rotation.y += turn(t * TAU);
+        sp.rotation.z += Math.sin(now * 4) * 0.12 * s;
+        gp.set(0, 0.32 + (1 - b) * 0.3 * s, 0.14);
+        E1.set(-Math.PI / 2, 0, 0);
+        const knee = (1 - b) * s;
+        legs(-0.3 - knee * 0.7, -0.3 - knee * 0.7);
+        this.thighL.rotation.z = -0.28 * s;
+        this.thighR.rotation.z = 0.28 * s;
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.4 + knee * 1.2;
+        this.armL.rotation.set((-0.55 - knee * 0.2) * s, 0, 0.3 * s);
+        this.armR.rotation.set((-0.55 - knee * 0.2) * s, 0, -0.3 * s);
+        this.foreL.rotation.x = this.foreR.rotation.x = -0.6 * s;
+        this.head.rotation.x = (0.25 - b * 0.35) * s;
+        break;
+      }
+      case 'carpet': {
+        // sat on the gear with the legs out along it, floating round in a lazy circle, arms folded; halfway, a wave
+        gf = 'body';
+        sp.rotation.y += turn(t * TAU);
+        sp.rotation.z += Math.sin(now * 3) * 0.16 * s;
+        sp.rotation.x += Math.sin(now * 2.2) * 0.1 * s;
+        bodyTurn(0, 0, 0.9, Math.sin(now * 2.6) * 0.06 * s);
+        gp.set(0, 0.84, 0.32);
+        E1.set(Math.sin(now * 5) * 0.06, 0, Math.sin(now * 3.4) * 0.05);
+        legs(-1.5 * s, -1.5 * s);
+        this.thighL.rotation.z = -0.1 * s;
+        this.thighR.rotation.z = 0.1 * s;
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.12 * s;
+        this.armL.rotation.set(-0.45 * s, 0, 0.5 * s);
+        this.armR.rotation.set(-0.45 * s, 0, -0.5 * s);
+        this.foreL.rotation.x = this.foreR.rotation.x = -1.5 * s;
+        const q = t % 1;
+        const wave = q > 0.3 && q < 0.8 ? Math.sin(((q - 0.3) / 0.5) * Math.PI) * s : 0;
+        if (wave > 0) {
+          this.armR.rotation.set(-0.45 * s + (-2.7 + 0.45 * s) * wave, 0, -0.5 * s + (0.5 * s + 0.3 + Math.sin(now * 13) * 0.35) * wave);
+          this.foreR.rotation.x = -1.5 * s * (1 - wave) - 0.3 * wave;
+        }
+        this.head.rotation.z = Math.sin(now * 4) * 0.2 * s;
+        this.head.rotation.x = -0.1 * s;
+        break;
+      }
+      case 'bronco': {
+        // riding the gear like a wild horse: it bucks nose up, tail up, the rider rocking along, one hand on, the other
+        // whirling overhead, spinning round twice; then it throws them clean over it and they land back on
+        gf = 'base';
+        const bk = Math.sin(now * 10);
+        sp.rotation.y += turn(t * TAU * 2);
+        gp.set(0, 0.8 + Math.abs(bk) * 0.12 * s, 0.05);
+        E1.set(bk * 0.55 * s, 0, Math.sin(now * 7) * 0.25 * s);
+        const q = t % 1;
+        const u = q > 0.42 && q < 0.78 ? (q - 0.42) / 0.36 : -1;
+        const thrown = u >= 0 ? Math.sin(u * Math.PI) : 0;
+        bodyTurn(-bk * 0.35 * s + (u >= 0 ? smooth(u) * TAU : 0), Math.sin(now * 7) * 0.15 * s, 0.95, thrown * 1.1 * s + Math.abs(bk) * 0.1 * s);
+        legs((-0.55 - thrown * 0.9) * s, (-0.55 - thrown * 0.9) * s);
+        this.thighL.rotation.z = (-0.6 + thrown * 0.3) * s;
+        this.thighR.rotation.z = (0.6 - thrown * 0.3) * s;
+        this.shinL.rotation.x = this.shinR.rotation.x = (0.8 + thrown * 1.0) * s;
+        this.armL.rotation.set((-0.95 - thrown * 1.8) * s, 0, (0.25 - thrown * 1.0) * s);
+        this.foreL.rotation.x = -0.6 * s;
+        this.armR.rotation.set((-2.65 + Math.sin(now * 14) * 0.3) * s, 0, (0.35 + Math.cos(now * 14) * 0.35) * s);
+        this.foreR.rotation.x = -0.3 * s;
+        this.head.rotation.x = bk * 0.35 * s;
+        break;
+      }
       case 'mayhem': {
         // everything at once: tumbling end over end while spinning like a top, the gear whirling round in a figure of
         // eight, arms windmilling, legs scissoring, head banging
@@ -1180,7 +1269,12 @@ export class RiderModel {
     // gear transform in the spinning/flipping rider's space -> the spinner as the Uber has moved it
     sp.updateMatrix();
     M1.compose(gp, Q1.setFromEuler(E1), V2.set(1, 1, 1));
-    M2.copy(sp.matrix).invert().multiply(M3).multiply(M1);
+    if (gf === 'body') {
+      this.body.updateMatrix();
+      M2.multiplyMatrices(this.body.matrix, M1);
+    } else if (gf === 'base') {
+      M2.makeRotationY(yaw0).setPosition(0, -0.9, 0).multiply(M1);
+    } else M2.copy(sp.matrix).invert().multiply(M3).multiply(M1);
     M2.decompose(B.position, B.quaternion, V3);
     // finished (or wound down): the board (or skis) go back on the feet
     return env !== undefined ? s > 0.01 : t < 1;

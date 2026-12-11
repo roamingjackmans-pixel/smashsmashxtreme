@@ -8,26 +8,9 @@ import { buildWorld, type WorldBits } from './world';
 import { mat, RiderModel, setEnvMap } from './riderModel';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { avalancheLook, beastLook, boostColor, cometLook, mineLook, paradeLook, shieldColor, snowballLook, type Beast } from './cosmetics';
-import { uberLookSlot } from '../data/cosmetics';
 
 const tmp = { x: 0, y: 0, z: 0 };
 const VA = new THREE.Vector3();
-const VU = new THREE.Vector3();
-/** where an Uber look is drawn: the rider's feet (world), which way is forward and to their right, how fast they go,
- * a wind that blows sparks back when standing still (the turntable), their halo and the ring on the snow below */
-interface LookAt {
-  pos: THREE.Vector3;
-  fwd: THREE.Vector3;
-  right: THREE.Vector3;
-  v: number;
-  wind: number;
-  aura: THREE.Sprite;
-  ring: THREE.Mesh;
-  ringPos: THREE.Vector3;
-  ringFade: number;
-  camP: THREE.Vector3;
-  seed: number;
-}
 const V = new THREE.Vector3();
 const V2 = new THREE.Vector3();
 const Q = new THREE.Quaternion();
@@ -174,8 +157,6 @@ export class View {
   sparks = new Particles(400, 0.45, true);
   /** the boost trail: faint, so the rider's legs still show through it */
   boostFx = new Particles(300, 0.36, true, 0.28);
-  /** Uber looks: trails, orbits and bursts while an Uber is done */
-  uberFx = new Particles(1200, 0.42, false, 0.9);
   fall: THREE.Points | null = null;
   camS = 0;
   camX = 0;
@@ -187,11 +168,9 @@ export class View {
   showroom: THREE.Group | null = null;
   showModel: RiderModel | null = null;
   private showRiderDef: import('../data/riders').Rider | null = null;
-  /** the Store: the rider on the turntable doing Ubers on repeat (these slots in turn), wearing this Uber look */
-  showUber: { slots: number[]; look: string } | null = null;
+  /** the Store: the rider on the turntable doing this Uber on repeat */
+  showUber: { uber: import('../data/riders').Uber } | null = null;
   private su: { i: number; p: number; rest: number; lift: number; show: UberShow | null } = { i: 0, p: 0, rest: 0.4, lift: 0, show: null };
-  private showGlow: { aura: THREE.Sprite; ring: THREE.Mesh } | null = null;
-  private lookAt: LookAt = { pos: new THREE.Vector3(), fwd: new THREE.Vector3(), right: new THREE.Vector3(), v: 0, wind: 0, aura: null!, ring: null!, ringPos: new THREE.Vector3(), ringFade: 1, camP: new THREE.Vector3(), seed: 0 };
   /** dev: hold a grab / tweak / Uber on the Locker turntable (window.__sx.view.showPose = { grab: 3, tweak: true }) */
   showPose: { angle?: number; grab?: number; tweak?: boolean; uber?: import('../data/riders').Uber; uberT?: number; sw?: boolean; ground?: boolean; lean?: number; grind?: boolean; shove?: number; shoveDir?: number; env?: number; out?: number; grabIn?: number } | null = null;
   scale = 1;
@@ -226,7 +205,7 @@ export class View {
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.hemi, this.sun.target);
-    this.scene.add(this.spray.pts, this.sparks.pts, this.boostFx.pts, this.uberFx.pts);
+    this.scene.add(this.spray.pts, this.sparks.pts, this.boostFx.pts);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -539,28 +518,6 @@ export class View {
           this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 1.5, 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 1.5, 0.5, COL.glow.setHex(glowC));
         }
       }
-      // an Uber look: what this rider's Uber tricks look like (a power look, so everyone sees it)
-      if (shown && r.crash <= 0) {
-        const look = r.looks?.powers?.[uberLookSlot(shown.slot)];
-        if (look) {
-          const T = this.sim!.track;
-          const L = this.lookAt;
-          T.world(S, X, Y, L.pos);
-          T.world(S + 1, X, Y, L.fwd);
-          L.fwd.sub(L.pos).normalize();
-          T.world(S, X + 1, Y, L.right);
-          L.right.sub(L.pos).normalize();
-          L.v = r.v;
-          L.wind = 0;
-          L.aura = rv.aura;
-          L.ring = rv.ring;
-          L.ringPos.set(rv.shadow.position.x, rv.shadow.position.y + 0.03, rv.shadow.position.z);
-          L.ringFade = Math.max(0.2, 1 - hgt * 0.1);
-          L.camP = camP;
-          L.seed = i;
-          this.uberLook(look, L, shown.env, !was || was.slot !== shown.slot);
-        }
-      }
       if (rv.tag) {
         rv.tag.position.set(m.root.position.x, m.root.position.y + 2.4, m.root.position.z);
         rv.tag.visible = this.camera.position.distanceToSquared(m.root.position) > 64;
@@ -614,7 +571,6 @@ export class View {
     this.drawProjectiles(sim);
     this.spray.update(dt, 9);
     this.boostFx.update(dt, 4);
-    this.uberFx.update(dt, 1.5);
     this.sparks.update(dt, 4);
     this.updateCamera(dt);
     if (this.fall) {
@@ -765,174 +721,6 @@ export class View {
 
   // ------------------------------------------------------------------ the Locker / rider select turntable
 
-  /** one frame of an Uber look on a rider: k how far into the Uber's pose (fades in and out with it), start true on
-   * its first frame. Sparks carry most of the rider's speed, so whatever is let off draws a trail a few metres long
-   * behind them (never streaming back into the camera); on the turntable a wind blows them back instead. */
-  private uberLook(id: string, L: LookAt, k: number, start: boolean): void {
-    const tmp = VU;
-    const c = COL.glow;
-    const at = (ds: number, dx: number, dy: number) => tmp.copy(L.pos).addScaledVector(L.fwd, ds).addScaledVector(L.right, dx).setY(L.pos.y + dy);
-    const spawn = (x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, col: THREE.Color, carry: number) => {
-      const f = L.v * carry - L.wind * (1 - carry);
-      this.uberFx.spawn(x, y, z, vx + L.fwd.x * f, vy + L.fwd.y * f, vz + L.fwd.z * f, life, col);
-    };
-    let aura = -1;
-    let auraScale = 3.4;
-    if (id === 'p-ub-comet') {
-      // Comet Tail: the rider blazes, flames licking up off them and streaming away behind
-      for (let j = 0; j < Math.round(9 * k); j++) {
-        at(0, (Math.random() - 0.5) * 1.0, Math.random() * 1.7);
-        spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 1.5, 1.5 + Math.random() * 2.5, (Math.random() - 0.5) * 1.5, 0.3 + Math.random() * 0.35, c.setHSL(0.01 + Math.random() * 0.11, 1, 0.45 + Math.random() * 0.12), 0.8);
-      }
-      aura = c.setHSL(0.06 + Math.sin(this.t * 23) * 0.02, 1, 0.55).getHex();
-    } else if (id === 'p-ub-orbit') {
-      // Neon Orbit: two neon streaks, cyan and magenta, circling the rider and leaving a spiral behind
-      for (let side = 0; side < 2; side++) {
-        for (let j = 0; j < 3; j++) {
-          const a = (this.t - j * 0.006) * 11 + side * Math.PI + L.seed;
-          at(Math.sin(a) * 1.25, Math.cos(a) * 1.25, 0.95 + Math.sin(a * 0.5) * 0.45);
-          spawn(tmp.x, tmp.y, tmp.z, 0, 0.2, 0, 0.5, c.setHex(side ? 0xff3df0 : 0x39f3ff).multiplyScalar(k), 0.85);
-        }
-      }
-      aura = 0x9a3dff;
-    } else if (id === 'p-ub-nova') {
-      // Supernova: goes off in a huge rainbow burst, then keeps throwing out sparks of every colour, in a pulsing halo
-      const n = start ? 110 : Math.round(5 * k);
-      const sp = start ? 13 : 6;
-      at(0, 0, 0.95);
-      for (let j = 0; j < n; j++) {
-        const u = Math.random() * 2 - 1;
-        const a = Math.random() * Math.PI * 2;
-        const r = Math.sqrt(1 - u * u) * sp * (0.6 + Math.random() * 0.4);
-        spawn(tmp.x, tmp.y, tmp.z, Math.cos(a) * r, u * sp, Math.sin(a) * r, start ? 0.9 : 0.6, c.setHSL(Math.random(), 1, 0.55), 0.9);
-      }
-      aura = c.setHSL((this.t * 1.6) % 1, 1, 0.6).getHex();
-      auraScale = 5 + Math.sin(this.t * 12) * 0.8;
-    }
-    else if (id === 'p-ub-bubbles') {
-      // Bubble Stream: soft bubbles in pastel colours float up off the rider and drift away slowly
-      if (Math.random() < 0.7 * k)
-        for (let j = 0; j < 2; j++) {
-          at((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 1.2, 0.3 + Math.random() * 1.4);
-          spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 1.2, (Math.random() - 0.5) * 0.8, 0.9 + Math.random() * 0.5, c.setHSL(0.5 + Math.random() * 0.4, 0.8, 0.75), 0.88);
-        }
-      aura = 0x9fe8ff;
-    } else if (id === 'p-ub-frost') {
-      // Frostbite: ice crystals stream off behind, with white snowflakes glittering round the rider
-      for (let j = 0; j < Math.round(6 * k); j++) {
-        at((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 1.1, 0.2 + Math.random() * 1.5);
-        const white = Math.random() < 0.4;
-        spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, (Math.random() - 0.3) * 1.5, (Math.random() - 0.5) * 2, 0.4 + Math.random() * 0.4, white ? c.setHex(0xffffff) : c.setHSL(0.53 + Math.random() * 0.05, 0.9, 0.7), 0.82);
-      }
-      aura = 0x7fd8ff;
-    } else if (id === 'p-ub-zap') {
-      // Thunderbolt: jagged bolts of blue-white sparks crack off the rider, and the glow strobes
-      for (let b = 0; b < 2; b++) {
-        if (Math.random() > 0.8 * k) continue;
-        let ds = 0;
-        let dx = 0;
-        let dy = 0.4 + Math.random() * 1.0;
-        const dir = Math.random() * Math.PI * 2;
-        const lift = (Math.random() - 0.5) * 0.25;
-        for (let j = 0; j < 16; j++) {
-          ds += Math.cos(dir) * 0.15 + (Math.random() - 0.5) * 0.16;
-          dx += Math.sin(dir) * 0.15 + (Math.random() - 0.5) * 0.16;
-          dy += lift + (Math.random() - 0.5) * 0.2;
-          at(ds, dx, dy);
-          spawn(tmp.x, tmp.y, tmp.z, 0, 0, 0, 0.16 + Math.random() * 0.08, c.setHSL(0.58 + Math.random() * 0.06, 1, 0.7 + Math.random() * 0.25), 1);
-        }
-      }
-      aura = Math.random() < 0.3 ? 0xffffff : 0x4aa8ff;
-    } else if (id === 'p-ub-ghost') {
-      // Ghost Mist: pale green wisps that hang in the air where the rider has been
-      for (let j = 0; j < Math.round(3 * k); j++) {
-        at((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 1.0, 0.2 + Math.random() * 1.6);
-        spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 0.6, 0.3 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6, 0.9 + Math.random() * 0.6, c.setHSL(0.33 + Math.random() * 0.05, 0.7, 0.75 + Math.random() * 0.15), 0.6);
-      }
-      aura = 0x7dffb0;
-    } else if (id === 'p-ub-hearts') {
-      // Heartbreaker: two strands, pink and red, spiral up round the rider like a double helix
-      for (let side = 0; side < 2; side++) {
-        const a = this.t * 8 + side * Math.PI + L.seed;
-        const h = (this.t * 1.6 + side * 0.5) % 1;
-        at(Math.sin(a) * 0.95, Math.cos(a) * 0.95, 0.1 + h * 2.0);
-        spawn(tmp.x, tmp.y, tmp.z, 0, 0.8, 0, 0.7, c.setHex(side ? 0xff2d55 : 0xff8ad8).multiplyScalar(0.6 + 0.4 * k), 0.85);
-      }
-      aura = 0xff5fa8;
-    } else if (id === 'p-ub-galaxy') {
-      // Galaxy Swirl: a flat disc of stars (violet, blue, white) wheeling round the rider's waist
-      for (let j = 0; j < Math.round(5 * k); j++) {
-        const rr = 0.6 + Math.random() * 1.6;
-        const a = this.t * (4 / rr) + Math.random() * Math.PI * 2;
-        at(Math.sin(a) * rr, Math.cos(a) * rr, 0.9 + (Math.random() - 0.5) * 0.2);
-        const pick = Math.random();
-        spawn(tmp.x, tmp.y, tmp.z, 0, 0, 0, 0.45, pick < 0.4 ? c.setHex(0xffffff) : c.setHSL(0.68 + pick * 0.15, 1, 0.65), 0.95);
-      }
-      aura = 0x6a4dff;
-    } else if (id === 'p-ub-tornado') {
-      // Rainbow Tornado: a twister of every colour, wider at the top, whirling up round the rider
-      for (let j = 0; j < Math.round(8 * k); j++) {
-        const h = Math.random();
-        const a = this.t * 14 + h * 9 + Math.random() * 0.4;
-        const rr = 0.5 + h * 1.6;
-        at(Math.sin(a) * rr, Math.cos(a) * rr, -0.3 + h * 3.2);
-        spawn(tmp.x, tmp.y, tmp.z, 0, 1.2, 0, 0.35, c.setHSL((h + this.t * 0.5) % 1, 1, 0.6), 0.95);
-      }
-      aura = c.setHSL((this.t * 0.8) % 1, 1, 0.65).getHex();
-      auraScale = 4.6;
-    } else if (id === 'p-ub-fireworks') {
-      // Fireworks: shells go off all round the rider, each a ball of sparks in one colour that falls away
-      if (start || Math.random() < 0.09 * k + (start ? 1 : 0)) {
-        at((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3.5, 0.8 + Math.random() * 2.2);
-        const hue = Math.random();
-        for (let j = 0; j < 40; j++) {
-          const u = Math.random() * 2 - 1;
-          const a = Math.random() * Math.PI * 2;
-          const r = Math.sqrt(1 - u * u) * 5;
-          spawn(tmp.x, tmp.y, tmp.z, Math.cos(a) * r, u * 5, Math.sin(a) * r, 0.7 + Math.random() * 0.3, c.setHSL(hue + (Math.random() - 0.5) * 0.04, 1, 0.6), 0.9);
-        }
-      }
-      aura = 0xffd27a;
-    } else if (id === 'p-ub-blackhole') {
-      // Black Hole: sparks are pulled in from all round into the rider, in a dark violet swirl
-      for (let j = 0; j < Math.round(7 * k); j++) {
-        const u = Math.random() * 2 - 1;
-        const a = Math.random() * Math.PI * 2;
-        const rr = 2.6 + Math.random() * 0.8;
-        const ex = Math.cos(a) * Math.sqrt(1 - u * u);
-        const ez = Math.sin(a) * Math.sqrt(1 - u * u);
-        at(ex * rr, ez * rr, 0.95 + u * rr * 0.7);
-        const life = 0.55;
-        // straight in (plus a little swirl round)
-        const sw = 2.5;
-        const vin = rr / life;
-        const vx = -(L.fwd.x * ex + L.right.x * ez) * vin + (L.right.x * ex - L.fwd.x * ez) * sw;
-        const vz = -(L.fwd.z * ex + L.right.z * ez) * vin + (L.right.z * ex - L.fwd.z * ez) * sw;
-        spawn(tmp.x, tmp.y, tmp.z, vx, -u * rr * 0.7 / life, vz, life, c.setHSL(0.75 + Math.random() * 0.08, 1, 0.35 + Math.random() * 0.3), 1);
-      }
-      aura = 0x3a0a6a;
-      auraScale = 4.2 + Math.sin(this.t * 6) * 0.5;
-    }
-    if (aura < 0) return;
-    const am = L.aura.material as THREE.SpriteMaterial;
-    am.color.setHex(aura);
-    am.opacity = 0.75 * k;
-    // just behind the rider as the camera sees them: a halo around them, never a tint over them
-    L.aura.position.set(L.pos.x, L.pos.y + 0.95, L.pos.z);
-    VA.subVectors(L.aura.position, L.camP).setY(0).normalize();
-    L.aura.position.addScaledVector(VA, 0.7);
-    L.aura.scale.setScalar(auraScale);
-    L.aura.visible = true;
-    if (id === 'p-ub-nova' || id === 'p-ub-tornado' || id === 'p-ub-blackhole') {
-      const rm = L.ring.material as THREE.MeshBasicMaterial;
-      rm.color.setHex(aura);
-      rm.opacity = k * L.ringFade;
-      L.ring.position.copy(L.ringPos);
-      L.ring.rotation.set(-Math.PI / 2, 0, this.t * 3);
-      L.ring.scale.setScalar(3.5 + Math.sin(this.t * 12) * 0.6);
-      L.ring.visible = true;
-    }
-  }
 
   showObject(obj: THREE.Object3D | null, scale = 1): void {
     if (this.showExtra) this.showExtra.removeFromParent();
@@ -982,17 +770,12 @@ export class View {
     this.su = { i: 0, p: 0, rest: 0.4, lift: 0, show: null };
   }
 
-  /** the Store's Uber look preview: hop up off the stand, do the Uber (each of the slots in turn), wind down, land, rest, again */
+  /** the Store's Uber trick preview: hop up off the stand, do the Uber, wind down, land, rest, again */
   private showUberStep(m: RiderModel, dt: number): void {
-    const U = this.showUber!;
+    const u = this.showUber!.uber;
     const rider = this.showRiderDef!;
     const st = this.su;
-    const slots = U.slots.filter((s) => rider.ubers[s]);
-    if (!slots.length) return;
     let air = true;
-    let start = false;
-    const slot = slots[st.i % slots.length];
-    const u = rider.ubers[slot];
     const rate = uberRate(rider.stats) / u.time;
     if (st.rest > 0) {
       // standing on the stand between goes (the hop up takes the last moment of it)
@@ -1003,41 +786,16 @@ export class View {
       const doing = st.p < 1;
       if (doing) st.p += rate * dt;
       const was = st.show;
-      st.show = uberShow(was, doing ? slot : -1, st.p, rate, true, dt);
-      start = !was && !!st.show;
+      st.show = uberShow(was, doing ? 0 : -1, st.p, rate, true, dt);
       if (was && !st.show) {
         st.rest = 0.9;
-        st.i++;
         air = false;
       }
     }
     st.lift += ((air ? 1.1 : 0) - st.lift) * Math.min(1, dt * 7);
     const sh = st.show;
-    const shownU = sh ? rider.ubers[sh.slot] : null;
-    m.pose({ grounded: !air, crouch: 0, lean: 0, speed: 12, tuck: false, spin: 0, flip: 0, grab: 0, uber: shownU, uberT: sh && shownU ? sh.t * shownU.time : 0, uberEnv: sh?.env, uberOut: sh?.out, tumble: 0, crashing: false, grinding: false, boosting: false, t: this.t }, dt);
+    m.pose({ grounded: !air, crouch: 0, lean: 0, speed: 12, tuck: false, spin: 0, flip: 0, grab: 0, uber: sh ? u : null, uberT: sh ? sh.t * u.time : 0, uberEnv: sh?.env, uberOut: sh?.out, tumble: 0, crashing: false, grinding: false, boosting: false, t: this.t }, dt);
     m.root.position.y = 0.14 + st.lift;
-    if (!sh || !this.showroom) return;
-    if (!this.showGlow) {
-      const aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), transparent: true, depthWrite: false }));
-      const ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringTex(), transparent: true, depthWrite: false }));
-      this.showGlow = { aura, ring };
-    }
-    const G = this.showGlow;
-    if (G.aura.parent !== this.showroom) this.showroom.add(G.aura, G.ring);
-    const L = this.lookAt;
-    const a = m.root.rotation.y;
-    L.pos.copy(m.root.position);
-    L.fwd.set(Math.sin(a), 0, Math.cos(a));
-    L.right.set(Math.cos(a), 0, -Math.sin(a));
-    L.v = 0;
-    L.wind = 8;
-    L.aura = G.aura;
-    L.ring = G.ring;
-    L.ringPos.set(0, 0.03, 0);
-    L.ringFade = 1;
-    L.camP = this.camera.position;
-    L.seed = 0;
-    this.uberLook(U.look, L, sh.env, start);
   }
 
   private renderShowroom(dt: number): void {
@@ -1049,15 +807,13 @@ export class View {
     cam.fov = 50;
     cam.updateProjectionMatrix();
     if (this.showExtra) this.showExtra.rotation.y = this.t * 0.6;
-    if (this.showGlow) this.showGlow.aura.visible = this.showGlow.ring.visible = false;
     if (m && this.showUber) {
       // (the camera stands back and looks up a little, to fit the rider in the air and the gear flying round them)
       cam.position.set(wide ? -1.8 : 0, 1.9, 7.2);
       cam.lookAt(wide ? -1.8 : 0, 1.2, 0);
       m.root.rotation.y = this.t * 0.6;
       this.showUberStep(m, dt);
-      this.uberFx.update(dt, 1.5);
-    } else if (m) {
+      } else if (m) {
       m.root.rotation.y = this.showPose?.angle ?? this.t * 0.6;
       const tr = Math.sin(this.t * 0.8);
       const P = this.showPose;

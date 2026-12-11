@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import { audioInit, playMusic, quietRide, rideSound, say, setVolumes, settings, sfx } from './audio';
 import { COURSES, courseById, type EventKind } from './data/courses';
 import { gearById, gearFor, GEAR, STAT_CAP } from './data/gear';
-import { RIDERS, riderById, STAT_KEYS, STAT_NAMES, UBER_BUTTONS, UBER_TIERS, withUberOrder, type Stats } from './data/riders';
+import { RIDERS, riderById, shopUber, STAT_KEYS, STAT_NAMES, UBER_BUTTONS, UBER_TIERS, withUberOrder, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
-import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, isSlotted, SLOT_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
+import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, isSlotted, SLOT_NAMES, UBER_KIND_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
 import { avalancheLook, beastLook, cometLook, mineLook, paradeLook, snowballLook } from './render/cosmetics';
 import { botInput, botLevel } from './game/bot';
 import { carnageTime, ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
@@ -19,7 +19,7 @@ import { Tutorial } from './ui/tutorial';
 import { playCarnage, type CarnageRow } from './ui/carnage';
 import { smoothProxies } from './net/sync';
 import { View } from './render/view';
-import { bookPct, courseUnlocked, renameRider, riderName, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor, uberOrderFor, setUberButton } from './save';
+import { bookPct, courseUnlocked, renameRider, riderName, gearUnlocked, loadout, MAX_PER_STAT, outfitUnlocked, POINT_VALUE, profile, riderGolds, riderUnlocked, save, totalGolds, upgradePoints, upgrades, upgradeStats, looksFor, uberOrderFor, setUberButton, uberChoices, takeOffUber } from './save';
 import { fmtTime, Hud } from './ui/hud';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
@@ -270,20 +270,20 @@ function locker(riderId: string, back: () => void): void {
       save();
       redraw();
     };
-    // which Uber each button does: swap them round within their kind
+    // which Uber each button does: swap them round within their kind, or put on Uber tricks from the Store
     const uo = uberOrderFor(riderId);
+    const ru = withUberOrder(r, uo);
     const KEYS = ['J', 'K', 'L', 'I', 'J+L', 'K+I', 'L+I'];
-    d.querySelector('#ubtn')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Uber buttons</h3><span class="hint">With XTREME lit, hold X (Shift) in the air and press the button. Swap which Uber each one does: the quick four among L1 R1 L2 R2, the long two between L1+L2 and R1+R2.</span></div>
+    d.querySelector('#ubtn')!.innerHTML = `<div class="row" style="justify-content:space-between"><h3 class="x" style="margin:0">Uber buttons</h3><span class="hint">With XTREME lit, hold X (Shift) in the air and press the button. Change which Uber each one does: the quick four among L1 R1 L2 R2, the long two between L1+L2 and R1+R2, plus any Uber tricks of that kind you have bought in the Store.</span></div>
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:8px">${UBER_BUTTONS.map((b, slot) => {
-        const u = r.ubers[uo[slot]];
-        const tier = UBER_TIERS.find((t) => t.includes(slot)) ?? [slot];
-        return u ? `<div class="seat"><span class="who">X+${b} <span class="hint">(Shift+${KEYS[slot]})</span></span><span class="hint" style="flex:1;text-align:right;margin-right:8px">${esc(u.name)}</span>${tier.length > 1 ? `<button class="smallbtn" data-ub="${slot}">Change</button>` : ''}</div>` : '';
+        const u = ru.ubers[slot];
+        return u ? `<div class="seat"><span class="who">X+${b} <span class="hint">(Shift+${KEYS[slot]})</span></span><span class="hint" style="flex:1;text-align:right;margin-right:8px">${u.id ? '🛒 ' : ''}${esc(u.name)}</span>${uberChoices(slot).length > 1 ? `<button class="smallbtn" data-ub="${slot}">Change</button>` : ''}</div>` : '';
       }).join('')}</div>`;
     on(d, '[data-ub]', (el) => {
       const slot = Number(el.dataset.ub);
-      const tier = UBER_TIERS.find((t) => t.includes(slot)) ?? [slot];
+      const ch = uberChoices(slot);
       const cur = uberOrderFor(riderId)[slot];
-      setUberButton(riderId, slot, tier[(tier.indexOf(cur) + 1) % tier.length]);
+      setUberButton(riderId, slot, ch[(ch.indexOf(cur) + 1) % ch.length]);
       save();
       redraw();
     });
@@ -319,11 +319,11 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
     const lo = loadout(riderId);
     const lk = looksFor(riderId);
     const c = cosmeticById(tryOn ?? undefined);
-    if (c && c.cat === 'uber' && UBER_PREVIEW[c.slot!] !== undefined) {
-      // an Uber look: the rider doing those Ubers on repeat, wearing it
-      view.showRider(riderId, lo.outfit, lo.gear, { ...lk, powers: { ...lk.powers, [c.slot!]: c.id } });
-      // one Uber of that kind, on repeat: the one on its first button (X+L1, X+L1+L2 or X+L2+R2), as you have them set
-      view.showUber = { slots: [uberOrderFor(riderId)[UBER_PREVIEW[c.slot!]!]], look: c.id };
+    const su = c?.cat === 'uber' ? shopUber(c.id) : undefined;
+    if (su) {
+      // an Uber trick: your rider doing it on repeat
+      view.showRider(riderId, lo.outfit, lo.gear, lk);
+      view.showUber = { uber: su };
       return;
     }
     if (c && c.cat === 'power') {
@@ -337,12 +337,18 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
   };
   const equipped = (id: string): boolean => {
     const c = cosmeticById(id)!;
+    if (c.cat === 'uber') return uberOrderFor(riderId).includes(id);
     if (isSlotted(c)) return profile.powers?.[c.slot!] === id;
     return (profile.looks[riderId] as Record<string, string | undefined> | undefined)?.[c.cat] === id;
   };
   const wear = (id: string, put: boolean) => {
     const c = cosmeticById(id)!;
-    if (isSlotted(c)) {
+    const su = shopUber(id);
+    if (su) {
+      // an Uber trick goes on the first button of its kind (X+L1, X+L1+L2 or X+L2+R2); off, the rider's own goes back
+      if (put) setUberButton(riderId, UBER_TIERS[su.tier][0], id);
+      else takeOffUber(riderId, id);
+    } else if (isSlotted(c)) {
       profile.powers ??= {};
       if (put) profile.powers[c.slot!] = id;
       else delete profile.powers[c.slot!];
@@ -363,8 +369,12 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
         const own = profile.owned.includes(c.id);
         const fits = c.cat !== 'ride' || c.discipline === r.discipline;
         const worn = own && equipped(c.id);
-        const tag = c.slot ? ` · ${SLOT_NAMES[c.slot]}` : c.discipline ? ` · for ${c.discipline === 'board' ? 'snowboarders' : 'skiers'}` : '';
-        const btn = own
+        const su = shopUber(c.id);
+        const tag = su ? ` · ${UBER_KIND_NAMES[su.tier]}` : c.slot ? ` · ${SLOT_NAMES[c.slot]}` : c.discipline ? ` · for ${c.discipline === 'board' ? 'snowboarders' : 'skiers'}` : '';
+        const uo = su ? uberOrderFor(riderId) : [];
+        const btn = own && su
+          ? UBER_TIERS[su.tier].map((slot) => `<button class="smallbtn ${uo[slot] === c.id ? 'alt' : ''}" data-ubon="${c.id}:${slot}" title="${uo[slot] === c.id ? 'Take it off' : 'Put it on'} X+${UBER_BUTTONS[slot]}">${UBER_BUTTONS[slot]}</button>`).join('')
+          : own
           ? fits
             ? `<button class="smallbtn ${worn ? 'alt' : ''}" data-eq="${c.id}">${worn ? 'Take off' : 'Equip'}</button>`
             : '<span class="hint">Owned</span>'
@@ -377,7 +387,7 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
       .join('');
     const c = cosmeticById(tryOn ?? undefined);
     d.querySelector('#info')!.innerHTML = c
-      ? `<h3 class="x" style="margin:0">${esc(c.name)}</h3><p>${esc(c.blurb)}</p><p class="hint">${profile.owned.includes(c.id) ? 'Owned' : `🪙 ${c.price.toLocaleString()}`}${c.slot ? ' · changes how your ' + SLOT_NAMES[c.slot] + ' look, for everyone' : ''}</p>`
+      ? `<h3 class="x" style="margin:0">${esc(c.name)}</h3><p>${esc(c.blurb)}</p><p class="hint">${profile.owned.includes(c.id) ? 'Owned' : `🪙 ${c.price.toLocaleString()}`}${c.slot ? ' · changes how your ' + SLOT_NAMES[c.slot] + ' look, for everyone' : ''}${shopUber(c.id) ? ` · ${UBER_KIND_NAMES[shopUber(c.id)!.tier]}. Buy it once and every rider can do it: put it on a button here or in the Locker.` : ''}</p>`
       : `<h3 class="x" style="margin:0">${CAT_NAMES[cat]}</h3><p class="hint">Win coins in races and showoffs: 1st 500, 2nd 250, 3rd 100 (a showoff pays the same for gold, silver and bronze). Pick anything (or its Try button) to try it on.</p>`;
     on(d, '[data-cat]', (el) => {
       cat = el.dataset.cat as CosCat;
@@ -390,7 +400,7 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
       preview();
       draw();
     });
-    d.querySelectorAll<HTMLElement>('[data-buy], [data-eq], [data-tryb]').forEach((b) => b.addEventListener('click', (e) => e.stopPropagation()));
+    d.querySelectorAll<HTMLElement>('[data-buy], [data-eq], [data-tryb], [data-ubon]').forEach((b) => b.addEventListener('click', (e) => e.stopPropagation()));
     on(d, '[data-tryb]', (el) => {
       // press again to take it off
       tryOn = tryOn === el.dataset.tryb ? null : el.dataset.tryb!;
@@ -405,6 +415,15 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
       sfx.itemGot();
       wear(c2.id, true);
       tryOn = c2.id;
+      preview();
+      draw();
+    });
+    on(d, '[data-ubon]', (el) => {
+      const [id, slot] = el.dataset.ubon!.split(':');
+      if (uberOrderFor(riderId)[Number(slot)] === id) takeOffUber(riderId, id);
+      else setUberButton(riderId, Number(slot), id);
+      save();
+      tryOn = id;
       preview();
       draw();
     });
@@ -423,8 +442,6 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
 }
 
 /** a power look on its own, sized for the turntable */
-/** the button whose Uber an Uber look's Store preview plays on repeat: X+L1 for quick, X+L1+L2 for long, X+L2+R2 for the crazy one */
-const UBER_PREVIEW: Partial<Record<PowerSlot, number>> = { uber1: 0, uber2: 4, uber3: 6 };
 function powerPreview(id: string, slot: PowerSlot): THREE.Object3D {
   if (slot === 'rampage') {
     const b = beastLook(id);
@@ -551,7 +568,7 @@ function howTo(): void {
       <b class="x">In the air</b><br>Hold the stick to keep spinning or flipping; let go and it finishes to the next clean landing, so don't start what you can't finish. Eight grabs: LB, RB, LT, RT alone, or LB+LT, LB+RB, RB+RT, LT+RT (keyboard J K L I). A grab takes a moment to reach and only counts once you are holding it: a quick tap scores nothing. Press X (Shift) while holding a grab to tweak it for more points. <b>Let go of grabs before you land</b> or you'll wipe out.<br><br>
       <b class="x">Riding switch</b><br>Land a spin facing the wrong way (180, 540, 900...) and you ride on switch: a skier goes backwards, looking over a shoulder, and a snowboarder rides with the other foot forward. Everything works exactly the same (steering, speed, jumps, spins, flips, grabs, rails, boost and items), and tricks landed switch are worth 10% more ("Switch Backside 360"). You stay switch until you turn round: land another 180, 540... or tap back (S / ↓ / stick back) quickly once on the snow to spin round to face forward. Holding back is still just a brake. Wipe out and you get up facing forward.<br><br>
       <b class="x">Rails</b><br>Rails start low at the snow: ride straight onto one, jump next to it, or come down on it. If you're mid-spin you just fly past (rails never knock you down). Jump off a rail just like off the snow: hold jump to crouch while you grind, wind up a spin or flip with the stick, and let go to pop off already turning that way. Ride off the end without jumping and you just drop down to the snow. Keep your balance while you grind: the meter shows which way you are tipping, so steer the other way to stay up (better Stability makes it easier). Tip too far and you slip off, losing that grind and your trick chain.<br><br>
-      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2 (keyboard J, K, L, I, J+L or K+I). Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones, and L2+R2 (L+I) is the really crazy one: the Cosmic Meltdown on a board, the Polar Vortex on skis. It is the longest of all, so save it for the biggest air. In the Locker you can choose which Uber each button does: swap the quick four round L1 R1 L2 R2, and the long two between L1+L2 and R1+R2. An Uber always plays to 100% (it only lands once it is done, so start it with air to spare). Hold its buttons past 100% for more points, and let go to end it: still in an Uber at touchdown is a wipeout. With enough air, fit in another once one ends: two or more in one jump multiply each other, so two quick ones beat one held for ages. Spins and flips keep going through them. XTREME only stays lit while you keep tricking: the bar counts down, and each trick fills it by how big it was (a rail tap barely moves it, an Uber with a double flip fills it right up). The longer you keep it, the less the bar holds: 15 seconds at first, 8 after half a minute, 6 after a minute. Wipe out and you lose XTREME.<br><br>
+      <b class="x">XTREME and Ubers</b><br>Tricks fill your boost and light the X-T-R-E-M-E letters. Light all six for unlimited boost and Uber tricks: in the air hold X (Shift), then press L1, R1, L2, R2, L1+L2 or R1+R2 (keyboard J, K, L, I, J+L or K+I). Off come the board or skis for something ridiculous; the two pairs are the long, big-scoring ones, and L2+R2 (L+I) is the really crazy one: the Cosmic Meltdown on a board, the Polar Vortex on skis. It is the longest of all, so save it for the biggest air. In the Locker you can choose which Uber each button does: swap the quick four round L1 R1 L2 R2, and the long two between L1+L2 and R1+R2. The Store's Uber Tricks tab sells whole new Ubers: buy one once and any rider can put it on a button of its kind. An Uber always plays to 100% (it only lands once it is done, so start it with air to spare). Hold its buttons past 100% for more points, and let go to end it: still in an Uber at touchdown is a wipeout. With enough air, fit in another once one ends: two or more in one jump multiply each other, so two quick ones beat one held for ages. Spins and flips keep going through them. XTREME only stays lit while you keep tricking: the bar counts down, and each trick fills it by how big it was (a rail tap barely moves it, an Uber with a double flip fills it right up). The longer you keep it, the less the bar holds: 15 seconds at first, 8 after half a minute, 6 after a minute. Wipe out and you lose XTREME.<br><br>
       <b class="x">Three events on every course</b><br><b>Race</b>: first to the bottom wins (World Circuit races are clean: no items). <b>Showoff</b>: score as many trick points as you can before time runs out; the medal scores climb steeply on the later courses. <b>Carnage</b>: a race with every item where your tricks count too: every 10,000 points takes a second off your finishing time, so a big scorer who finishes second can still win.<br><br>
       <b class="x">Items</b><br>Smash the mystery gems. The further back you are, the wilder your luck: leaders get ❄️ snowballs, 🧊 ice patches, 🫧 bubbles and the 🎁 Decoy Gem (a fake gem dropped behind you); the middle gets 🧲 Snow Magnets, 🌙 Moon Boots, 🐧 Penguin Parades and 🚀 rockets; the back gets ⛄ avalanches, 🦍 yetis and 🌨️ blizzards on the leaders, and the ☄️ Frost Comet that arcs over everyone onto whoever is 1st. Only the very back can roll the 🦶 Yeti Rampage (become a giant yeti and flatten everyone at 150 km/h) or the 🌀 Snow Portal (swap places with a random rider ahead of you).<br><br>
       <b class="x">Gamepad</b><br>Stick or d-pad carve, tuck, spin and flip · A crouch and jump · LB RB LT RT grabs (X to tweak) · X boost on the snow · B item · Y with the stick left or right shoves that way · Start pause. In menus: stick/d-pad to move, A to pick, B to go back.<br><br>

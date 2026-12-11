@@ -3,7 +3,7 @@
 // moved by network snapshots (net/online.ts).
 import type { Course, EventKind } from '../data/courses';
 import { withGear } from '../data/gear';
-import { riderById, UBER_BITS, withUberOrder, type Rider, type Stats } from '../data/riders';
+import { riderById, UBER_BITS, withUberOrder, type Rider, type Stats, type UberPick } from '../data/riders';
 import { GRAB_NAMES, GRAB_POINTS, resolveGrab, spinPoints, XTREME } from '../data/tricks';
 
 /** seconds XTREME lasts after your last trick */
@@ -265,7 +265,7 @@ export interface Entrant {
   up?: Partial<Stats>;
   looks?: Looks;
   /** which of the rider's Ubers each button does (see withUberOrder) */
-  uberOrder?: number[];
+  uberOrder?: UberPick[];
 }
 
 const G_AIR = 15;
@@ -1229,7 +1229,7 @@ export class Sim {
       const u = r.rider.ubers[run.slot];
       uberPts += u.points * (1 + Math.max(0, run.p - 1) * UBER_EXTRA);
       uberNames.push(u.name);
-      book.push(`u${u.ix ?? run.slot}`);
+      book.push(u.id ?? `u${u.ix ?? run.slot}`);
     }
     if (uberNames.length > 1) parts.push(`${['', '', 'Double', 'Triple', 'Quadruple'][uberNames.length] ?? 'Mega'} Uber (${uberNames.join(' + ')})`);
     else if (uberNames.length) parts.push(uberNames[0]);

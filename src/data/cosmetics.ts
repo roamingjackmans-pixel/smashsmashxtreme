@@ -1,10 +1,10 @@
 // The Store: looks bought with coins from results. Five categories, each running from mild to wild, priced from 100
 // coins up to 7,500 (about fifteen wins). Rides, headwear, clothes and accessories are worn per rider; power looks
 // change how your items look for everyone. Pure looks: none of them change a stat. Every design is original.
-import type { Discipline } from './riders';
+import { SHOP_UBERS, UBER_BUTTONS, UBER_TIERS, type Discipline } from './riders';
 
 export type CosCat = 'ride' | 'head' | 'clothes' | 'acc' | 'power' | 'uber';
-export type PowerSlot = 'snowball' | 'rampage' | 'avalanche' | 'comet' | 'penguins' | 'mine' | 'shield' | 'boost' | 'uber1' | 'uber2' | 'uber3';
+export type PowerSlot = 'snowball' | 'rampage' | 'avalanche' | 'comet' | 'penguins' | 'mine' | 'shield' | 'boost';
 
 export interface Cosmetic {
   id: string;
@@ -18,12 +18,12 @@ export interface Cosmetic {
   slot?: PowerSlot;
 }
 
-export const CAT_NAMES: Record<CosCat, string> = { ride: 'Boards & Skis', head: 'Hats & Helmets', clothes: 'Clothes', acc: 'Accessories', power: 'Power Looks', uber: 'Uber Looks' };
-/** power looks and Uber looks are worn by the player (one per slot, every rider), not per rider */
-export const isSlotted = (c: Cosmetic): boolean => c.cat === 'power' || c.cat === 'uber';
-export const SLOT_NAMES: Record<PowerSlot, string> = { snowball: 'Snowballs', rampage: 'Yeti Rampage', avalanche: 'Avalanche', comet: 'Frost Comet', penguins: 'Penguin Parade', mine: 'Ice Patch', shield: 'Bubble', boost: 'Boost trail', uber1: 'Quick Ubers (L1 R1 L2 R2)', uber2: 'Long Ubers (L1+L2, R1+R2)', uber3: 'The crazy Uber (L2+R2)' };
-/** which Uber look slot an Uber (by its slot 0-6) uses: the four quick ones, the two long ones, the crazy one */
-export const uberLookSlot = (slot: number): PowerSlot => (slot < 4 ? 'uber1' : slot < 6 ? 'uber2' : 'uber3');
+export const CAT_NAMES: Record<CosCat, string> = { ride: 'Boards & Skis', head: 'Hats & Helmets', clothes: 'Clothes', acc: 'Accessories', power: 'Power Looks', uber: 'Uber Tricks' };
+/** power looks are worn by the player (one per slot, every rider), not per rider */
+export const isSlotted = (c: Cosmetic): boolean => c.cat === 'power';
+export const SLOT_NAMES: Record<PowerSlot, string> = { snowball: 'Snowballs', rampage: 'Yeti Rampage', avalanche: 'Avalanche', comet: 'Frost Comet', penguins: 'Penguin Parade', mine: 'Ice Patch', shield: 'Bubble', boost: 'Boost trail' };
+/** the kinds of Uber, by tier: which buttons each goes on */
+export const UBER_KIND_NAMES = UBER_TIERS.map((t, k) => `${['Quick', 'Long', 'Crazy'][k]} Uber (${t.map((s) => UBER_BUTTONS[s]).join(' ')})`);
 
 /** prices climb from 100 to 7,500 along a list (mild first, wild last), rounded to 50 */
 function ladder(i: number, n: number): number {
@@ -165,22 +165,6 @@ const POWERS: [string, string, string, PowerSlot][] = [
   ['p-trex', 'Giant T-Rex', 'Your rampage is a giant T-Rex.', 'rampage'],
 ];
 
-/** Uber looks: how your Uber tricks look while you do them (a trail, a glow, a burst), for everyone to see */
-const UBER_LOOKS: [string, string, string, PowerSlot][] = [
-  ['p-ub-bubbles', 'Bubble Stream', 'Quick Ubers float a stream of bubbles up off you.', 'uber1'],
-  ['p-ub-frost', 'Frostbite', 'Quick Ubers trail ice crystals and snowflakes.', 'uber1'],
-  ['p-ub-comet', 'Comet Tail', 'Quick Ubers set you ablaze, flames streaming behind.', 'uber1'],
-  ['p-ub-zap', 'Thunderbolt', 'Quick Ubers crackle with lightning.', 'uber1'],
-  ['p-ub-ghost', 'Ghost Mist', 'Long Ubers leave an eerie green mist hanging in the air.', 'uber2'],
-  ['p-ub-hearts', 'Heartbreaker', 'Long Ubers spiral pink and red up round you.', 'uber2'],
-  ['p-ub-orbit', 'Neon Orbit', 'Long Ubers spin two neon streaks round you.', 'uber2'],
-  ['p-ub-galaxy', 'Galaxy Swirl', 'Long Ubers turn a whole galaxy of stars round your waist.', 'uber2'],
-  ['p-ub-tornado', 'Rainbow Tornado', 'The crazy Uber whips up a rainbow twister round you.', 'uber3'],
-  ['p-ub-fireworks', 'Fireworks', 'The crazy Uber sets off fireworks all round you.', 'uber3'],
-  ['p-ub-blackhole', 'Black Hole', 'The crazy Uber pulls everything in round you into the dark.', 'uber3'],
-  ['p-ub-nova', 'Supernova', 'The crazy Uber goes off like an exploding star.', 'uber3'],
-];
-
 export const COSMETICS: Cosmetic[] = [
   ...cat('ride', BOARDS, () => ({ discipline: 'board' as Discipline })),
   ...cat('ride', SKIS, () => ({ discipline: 'ski' as Discipline })),
@@ -188,7 +172,8 @@ export const COSMETICS: Cosmetic[] = [
   ...cat('clothes', CLOTHES),
   ...cat('acc', ACC),
   ...POWERS.map(([id, name, blurb, slot], i) => ({ id, cat: 'power' as CosCat, name, blurb, slot, price: ladder(i, POWERS.length) })),
-  ...UBER_LOOKS.map(([id, name, blurb, slot], i) => ({ id, cat: 'uber' as CosCat, name, blurb, slot, price: ladder(i, UBER_LOOKS.length) })),
+  // Uber tricks: whole new Ubers (riders.ts SHOP_UBERS), put on buttons per rider rather than worn
+  ...SHOP_UBERS.map((u) => ({ id: u.id, cat: 'uber' as CosCat, name: u.name, blurb: u.blurb, price: u.price })),
 ];
 export const cosmeticById = (id: string | undefined): Cosmetic | undefined => (id ? COSMETICS.find((c) => c.id === id) : undefined);
 
