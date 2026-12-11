@@ -122,13 +122,11 @@ export class Hud {
       const sm = this.item.querySelector('small');
       if (sm) sm.textContent = `Snowball x${r.ammo} · E`;
     }
-    // the tracker down the side: where everyone is on the course in a race; in a showoff, everyone's points (the
-    // bar runs to the gold score, or the leader's points once someone passes it)
+    // the tracker down the side: how far down the course everyone is, top to bottom, in every event
     const L = sim.track.length;
-    const top = show ? Math.max(sim.course.showoff[2] ?? 1, ...sim.riders.map((o) => o.score), 1) : 1;
     sim.riders.forEach((o, i) => {
       const d = this.dots[i];
-      if (d) d.style.top = `${Math.min(100, show ? (o.score / top) * 100 : (o.s / L) * 100)}%`;
+      if (d) d.style.top = `${Math.max(0, Math.min(100, (o.s / L) * 100))}%`;
     });
     this.white.style.opacity = r.blizz > 0 ? String(Math.min(1, r.blizz) * 0.85) : '0';
     // on the anime course the speed lines are bold manga lines, and they come in sooner
