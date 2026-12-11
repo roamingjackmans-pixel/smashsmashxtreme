@@ -10,12 +10,12 @@ describe('Uber looks', () => {
     // (slots 4 and 5 are the pairs L1+L2 and R1+R2; 6 is L2+R2)
     expect(UBER_BITS.slice(4)).toEqual([5, 10, 12]);
   });
-  it('the Store has looks for every slot, as power looks with prices', () => {
+  it('the Store has looks for every slot, in their own Uber Looks tab, with prices', () => {
     for (const s of ['uber1', 'uber2', 'uber3']) {
       const items = COSMETICS.filter((c) => c.slot === s);
       expect(items.length).toBeGreaterThan(0);
       for (const c of items) {
-        expect(c.cat).toBe('power');
+        expect(c.cat).toBe('uber');
         expect(c.price).toBeGreaterThanOrEqual(100);
       }
     }

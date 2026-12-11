@@ -5,7 +5,7 @@ import { COURSES, courseById, type EventKind } from './data/courses';
 import { gearById, gearFor, GEAR, STAT_CAP } from './data/gear';
 import { RIDERS, riderById, STAT_KEYS, STAT_NAMES, UBER_BUTTONS, UBER_TIERS, withUberOrder, type Stats } from './data/riders';
 import { bookFor } from './data/tricks';
-import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, SLOT_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
+import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, isSlotted, SLOT_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
 import { avalancheLook, beastLook, cometLook, mineLook, paradeLook, snowballLook } from './render/cosmetics';
 import { botInput } from './game/bot';
 import { carnageTime, ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
@@ -319,7 +319,7 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
     const lo = loadout(riderId);
     const lk = looksFor(riderId);
     const c = cosmeticById(tryOn ?? undefined);
-    if (c && c.cat === 'power' && UBER_PREVIEW[c.slot!]) {
+    if (c && c.cat === 'uber' && UBER_PREVIEW[c.slot!]) {
       // an Uber look: the rider doing those Ubers on repeat, wearing it
       view.showRider(riderId, lo.outfit, lo.gear, { ...lk, powers: { ...lk.powers, [c.slot!]: c.id } });
       view.showUber = { slots: UBER_PREVIEW[c.slot!]!, look: c.id };
@@ -336,12 +336,12 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
   };
   const equipped = (id: string): boolean => {
     const c = cosmeticById(id)!;
-    if (c.cat === 'power') return profile.powers?.[c.slot!] === id;
+    if (isSlotted(c)) return profile.powers?.[c.slot!] === id;
     return (profile.looks[riderId] as Record<string, string | undefined> | undefined)?.[c.cat] === id;
   };
   const wear = (id: string, put: boolean) => {
     const c = cosmeticById(id)!;
-    if (c.cat === 'power') {
+    if (isSlotted(c)) {
       profile.powers ??= {};
       if (put) profile.powers[c.slot!] = id;
       else delete profile.powers[c.slot!];
@@ -961,7 +961,7 @@ function randomLooks(disc: 'board' | 'ski'): Looks {
     return list[Math.floor(Math.random() * list.length)]?.id;
   };
   const powers: Looks['powers'] = {};
-  if (Math.random() < 0.4) for (const c of COSMETICS) if (c.cat === 'power' && Math.random() < 0.15) powers[c.slot!] = c.id;
+  if (Math.random() < 0.4) for (const c of COSMETICS) if (isSlotted(c) && Math.random() < 0.15) powers[c.slot!] = c.id;
   return { ride: pick('ride', 0.4), head: pick('head', 0.5), clothes: pick('clothes', 0.35), acc: pick('acc', 0.35), powers };
 }
 

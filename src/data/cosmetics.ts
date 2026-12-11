@@ -3,7 +3,7 @@
 // change how your items look for everyone. Pure looks: none of them change a stat. Every design is original.
 import type { Discipline } from './riders';
 
-export type CosCat = 'ride' | 'head' | 'clothes' | 'acc' | 'power';
+export type CosCat = 'ride' | 'head' | 'clothes' | 'acc' | 'power' | 'uber';
 export type PowerSlot = 'snowball' | 'rampage' | 'avalanche' | 'comet' | 'penguins' | 'mine' | 'shield' | 'boost' | 'uber1' | 'uber2' | 'uber3';
 
 export interface Cosmetic {
@@ -18,7 +18,9 @@ export interface Cosmetic {
   slot?: PowerSlot;
 }
 
-export const CAT_NAMES: Record<CosCat, string> = { ride: 'Boards & Skis', head: 'Hats & Helmets', clothes: 'Clothes', acc: 'Accessories', power: 'Power Looks' };
+export const CAT_NAMES: Record<CosCat, string> = { ride: 'Boards & Skis', head: 'Hats & Helmets', clothes: 'Clothes', acc: 'Accessories', power: 'Power Looks', uber: 'Uber Looks' };
+/** power looks and Uber looks are worn by the player (one per slot, every rider), not per rider */
+export const isSlotted = (c: Cosmetic): boolean => c.cat === 'power' || c.cat === 'uber';
 export const SLOT_NAMES: Record<PowerSlot, string> = { snowball: 'Snowballs', rampage: 'Yeti Rampage', avalanche: 'Avalanche', comet: 'Frost Comet', penguins: 'Penguin Parade', mine: 'Ice Patch', shield: 'Bubble', boost: 'Boost trail', uber1: 'Quick Ubers (L1 R1 L2 R2)', uber2: 'Long Ubers (L1+L2, R1+R2)', uber3: 'The crazy Uber (L2+R2)' };
 /** which Uber look slot an Uber (by its slot 0-6) uses: the four quick ones, the two long ones, the crazy one */
 export const uberLookSlot = (slot: number): PowerSlot => (slot < 4 ? 'uber1' : slot < 6 ? 'uber2' : 'uber3');
@@ -186,7 +188,7 @@ export const COSMETICS: Cosmetic[] = [
   ...cat('clothes', CLOTHES),
   ...cat('acc', ACC),
   ...POWERS.map(([id, name, blurb, slot], i) => ({ id, cat: 'power' as CosCat, name, blurb, slot, price: ladder(i, POWERS.length) })),
-  ...UBER_LOOKS.map(([id, name, blurb, slot], i) => ({ id, cat: 'power' as CosCat, name, blurb, slot, price: ladder(i, UBER_LOOKS.length) })),
+  ...UBER_LOOKS.map(([id, name, blurb, slot], i) => ({ id, cat: 'uber' as CosCat, name, blurb, slot, price: ladder(i, UBER_LOOKS.length) })),
 ];
 export const cosmeticById = (id: string | undefined): Cosmetic | undefined => (id ? COSMETICS.find((c) => c.id === id) : undefined);
 
