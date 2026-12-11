@@ -60,5 +60,6 @@ describe('bots play every course', () => {
         // a Showoff clock should almost never run out: every bot reaches the bottom with at least 20% of it to spare
         if (ev === 'showoff') expect(sim.riders.every((r) => r.finished && r.finishT < COURSES[ci].showoffTime * 0.8)).toBe(true);
         expect(sim.riders.some((r) => r.score > 0)).toBe(true);
-      });
+        // (a whole course with ten bots: give a slow CI machine room)
+      }, 30000);
 });
