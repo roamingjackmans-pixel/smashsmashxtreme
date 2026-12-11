@@ -94,9 +94,11 @@ export class Hud {
       this.last.score = r.score;
     }
     const kmh = Math.round(r.v * 3.6);
-    if (kmh !== this.last.speed) {
-      this.speed.textContent = `${kmh} km/h`;
-      this.last.speed = kmh;
+    // (riding switch shows beside the speed)
+    const spKey = kmh * 2 + (r.sw ? 1 : 0);
+    if (spKey !== this.last.speed) {
+      this.speed.textContent = `${kmh} km/h${r.sw ? ' · SWITCH' : ''}`;
+      this.last.speed = spKey;
     }
     if (r.letters !== this.last.letters || r.xtreme !== this.last.x) {
       [...this.letters.children].forEach((s, i) => s.classList.toggle('on', i < r.letters || r.xtreme));

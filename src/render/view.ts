@@ -165,7 +165,7 @@ export class View {
   showroom: THREE.Group | null = null;
   showModel: RiderModel | null = null;
   /** dev: hold a grab / tweak / Uber on the Locker turntable (window.__sx.view.showPose = { grab: 3, tweak: true }) */
-  showPose: { angle?: number; grab?: number; tweak?: boolean; uber?: import('../data/riders').Uber; uberT?: number } | null = null;
+  showPose: { angle?: number; grab?: number; tweak?: boolean; uber?: import('../data/riders').Uber; uberT?: number; sw?: boolean; ground?: boolean; lean?: number; grind?: boolean; shove?: number; shoveDir?: number } | null = null;
   scale = 1;
   private frameTimes: number[] = [];
   private t = 0;
@@ -449,6 +449,7 @@ export class View {
           shoveDir: r.shoveDir,
           boosting: r.boosting || r.rocket > 0,
           t: this.t,
+          swYaw: (r.sw ? Math.PI : 0) + r.pivot,
         },
         dt,
       );
@@ -759,7 +760,7 @@ export class View {
       m.root.rotation.y = this.showPose?.angle ?? this.t * 0.6;
       const tr = Math.sin(this.t * 0.8);
       const P = this.showPose;
-      m.pose({ grounded: !P, crouch: 0, lean: P ? 0 : Math.sin(this.t * 1.3) * 0.4, speed: 12, tuck: false, spin: 0, flip: 0, grab: P?.grab ?? 0, tweak: P?.tweak ?? false, uber: P?.uber ?? null, uberT: P?.uberT ?? 0, tumble: 0, crashing: false, grinding: false, boosting: false, t: this.t }, dt);
+      m.pose({ grounded: !P || !!P.ground || !!P.grind, crouch: 0, lean: P?.lean ?? (P ? 0 : Math.sin(this.t * 1.3) * 0.4), swYaw: P?.sw ? Math.PI : 0, shove: P?.shove, shoveDir: P?.shoveDir, speed: 12, tuck: false, spin: 0, flip: 0, grab: P?.grab ?? 0, tweak: P?.tweak ?? false, uber: P?.uber ?? null, uberT: P?.uberT ?? 0, tumble: 0, crashing: false, grinding: !!P?.grind, boosting: false, t: this.t }, dt);
       void tr;
       // boots on the stand, so the board or skis sit on top of it rather than inside it
       m.root.position.y = 0.14;

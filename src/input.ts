@@ -138,7 +138,9 @@ export function readInput(): Input {
   const k = (c: string) => down.has(c);
   const inp = noInput();
   inp.steer = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
-  inp.up = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
+  // (a tap back quicker than a frame still counts for one: riding switch, a tap back turns you round)
+  const back = (c: string) => down.has(c) || pressed.has(c);
+  inp.up = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (back('KeyS') || back('ArrowDown') ? 1 : 0);
   inp.jump = k('Space');
   inp.grabs = (k('KeyJ') ? 1 : 0) | (k('KeyK') ? 2 : 0) | (k('KeyL') ? 4 : 0) | (k('KeyI') ? 8 : 0);
   inp.boost = k('ShiftLeft') || k('ShiftRight');

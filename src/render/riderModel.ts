@@ -250,12 +250,40 @@ export interface PoseIn {
   shoveDir?: number;
   boosting: boolean;
   t: number;
+  /** riding switch: PI turned round (a skier backwards, a snowboarder the other foot forward); between 0 and PI while
+   * turning round on the snow. Steering, leans and flips still read in the course's frame. */
+  swYaw?: number;
 }
 
 /** the joints that are eased toward a target each frame */
 const JOINTS = ['aLx', 'aLy', 'aLz', 'aRx', 'aRy', 'aRz', 'fL', 'fR', 'tLx', 'tLz', 'tRx', 'tRz', 'sL', 'sR', 'toX', 'toY', 'toZ', 'hX', 'hY', 'hZ', 'roll', 'pitch', 'yaw', 'bRoll', 'bPitch', 'skL', 'skR', 'hipY'] as const;
 type J = Record<(typeof JOINTS)[number], number>;
 const zeroJ = (): J => Object.fromEntries(JOINTS.map((k) => [k, 0])) as J;
+
+/** a pose as its mirror image (riding switch): left and right swap, and every twist (y) and sideways roll (z) of a
+ * joint goes the other way. Bends (x) stay. The board's pitch (about an axis across it) turns over too; its roll
+ * about its own length does not. The whole-body roll/pitch/yaw are the course's and are left alone. */
+function mirrorPose(T: J): void {
+  const sw = (a: keyof J, b: keyof J, neg: boolean) => {
+    const k = neg ? -1 : 1;
+    const t = T[a];
+    T[a] = T[b] * k;
+    T[b] = t * k;
+  };
+  sw('aLx', 'aRx', false);
+  sw('aLy', 'aRy', true);
+  sw('aLz', 'aRz', true);
+  sw('fL', 'fR', false);
+  sw('tLx', 'tRx', false);
+  sw('tLz', 'tRz', true);
+  sw('sL', 'sR', false);
+  sw('skL', 'skR', true);
+  T.toY = -T.toY;
+  T.toZ = -T.toZ;
+  T.hY = -T.hY;
+  T.hZ = -T.hZ;
+  T.bPitch = -T.bPitch;
+}
 
 /**
  * The eight grabs, as joint targets (absolute angles, radians), and what the tweak (X) adds on top. Body frame: the
@@ -577,9 +605,20 @@ export class RiderModel {
     const ski = this.ski;
     const air = !p.grounded && !p.grinding;
     const speed = p.speed ?? 15;
+    // Riding switch the rider is turned round and posed as their own mirror image (L and R swapped), which is a
+    // snowboarder's other stance and a skier facing back up the hill. Whatever the course drives (the lean of a carve,
+    // which way a shove or a wind-up goes) is turned into the rider's own frame first, so it still comes out the
+    // same way on the snow.
+    const swY = p.swYaw ?? 0;
+    const cs = Math.cos(swY);
+    const sw = cs < 0;
     const lean = p.lean;
-    const chS = p.chSpin ?? 0;
-    const chF = p.chFlip ?? 0;
+    /** the lean as the body feels it: a snowboarder turned round carves the same way on their other edge */
+    const bl = sw && !ski ? -lean : lean;
+    /** a turn of the body (yaw) comes out the other way in the mirror image */
+    const yw = sw ? -1 : 1;
+    const chS = yw * (p.chSpin ?? 0);
+    const chF = (sw && ski ? -1 : 1) * (p.chFlip ?? 0);
     // landing: the legs take the hit and spring back
     if (p.grounded && !this.wasGrounded) this.crouchV -= 4.5;
     this.wasGrounded = p.grounded || p.grinding;
@@ -606,8 +645,8 @@ export class RiderModel {
     if (!air) {
       // carving: roll onto the edge, the upper body and head counter it
       T.roll = -lean * (ski ? 0.42 : 0.55);
-      T.toZ = lean * 0.22;
-      T.hZ = lean * 0.18;
+      T.toZ = bl * 0.22;
+      T.hZ = bl * 0.18;
       if (ski) {
         T.aLx = -0.55;
         T.aLz = -0.32;
@@ -615,18 +654,18 @@ export class RiderModel {
         T.aRz = 0.32;
         T.fL = T.fR = -0.75;
         // knees into the hill, and a pole plant on the inside of the turn
-        T.tLz += lean * 0.16;
-        T.tRz += lean * 0.16;
-        const plant = Math.max(0, Math.sin(t * 3.6)) * Math.min(1, Math.abs(lean) * 1.6);
-        if (lean > 0) T.aRx -= plant * 0.55;
+        T.tLz += bl * 0.16;
+        T.tRz += bl * 0.16;
+        const plant = Math.max(0, Math.sin(t * 3.6)) * Math.min(1, Math.abs(bl) * 1.6);
+        if (bl > 0) T.aRx -= plant * 0.55;
         else T.aLx -= plant * 0.55;
-        T.toY = -lean * 0.12;
+        T.toY = -yw * lean * 0.12;
       } else {
         // a snowboarder looks down the hill over the front shoulder; heel-side turns sit back, toe-side drive the knees
-        T.hY = -1.15 + lean * 0.15;
-        T.toY = -0.32 + lean * 0.28;
-        const heel = Math.max(0, lean);
-        const toe = Math.max(0, -lean);
+        T.hY = -1.15 + bl * 0.15;
+        T.toY = -0.32 + bl * 0.28;
+        const heel = Math.max(0, bl);
+        const toe = Math.max(0, -bl);
         T.toX += toe * 0.35 - heel * 0.3;
         T.tLx -= toe * 0.25;
         T.tRx -= toe * 0.25;
@@ -677,7 +716,8 @@ export class RiderModel {
       // course's left) shoves with both hands out in front, or swings the front hand back to hit behind their back
       if (p.shove && p.shove > 0) {
         const k = p.shove < 0.3 ? smooth(p.shove / 0.3) : smooth(Math.max(0, 1 - (p.shove - 0.3) / 0.7));
-        const d = p.shoveDir ?? 1;
+        // (a snowboarder turned round faces the other side of the course)
+        const d = (sw && !ski ? -1 : 1) * (p.shoveDir ?? 1);
         const mix = (cur: number, to: number) => cur + (to - cur) * k;
         if (ski) {
           // (seen from behind, the model's L arm is on the course's right)
@@ -741,9 +781,19 @@ export class RiderModel {
         T.toX += 0.3;
       }
       T.yaw = (p.twist ?? 0) * 0.8;
-      T.toY += -(p.twist ?? 0) * 0.5;
+      T.toY += -yw * (p.twist ?? 0) * 0.5;
       T.hipY = 0;
     }
+    // a skier riding backwards looks down the hill over a shoulder (less so in the air)
+    if (sw && ski && !p.grinding) {
+      const k = air ? 0.5 : 1;
+      T.hY += 1.25 * k;
+      T.toY += 0.45 * k;
+    }
+    // the whole-body lean of a grab is the rider's own, so it is mirrored with them (below)
+    const roll0 = T.roll;
+    const pitch0 = T.pitch;
+    const yaw0 = T.yaw;
 
     // the eight grabs, and the tweak on top
     const table = ski ? SKI_GRABS : BOARD_GRABS;
@@ -769,6 +819,16 @@ export class RiderModel {
       T.sR = Math.max(0, Math.min(2.7, T.sR));
       T.toX = Math.max(-0.9, Math.min(1.3, T.toX));
     }
+    if (sw) {
+      // a grab's own lay, mirrored: across the course for a snowboarder (keeps its pitch), front to back for a skier
+      // (keeps its roll); a turn of the whole body comes out the other way for both
+      const dR = T.roll - roll0;
+      const dP = T.pitch - pitch0;
+      T.yaw = yaw0 - (T.yaw - yaw0);
+      if (ski) T.pitch = pitch0 - dP;
+      else T.roll = roll0 - dR;
+      mirrorPose(T);
+    }
 
     // ------------------------------------------------ ease every joint toward its target
     const C = this.cur;
@@ -784,8 +844,10 @@ export class RiderModel {
     // ------------------------------------------------ apply
     const sp = this.spinner;
     sp.position.set(0, 0.9, 0);
-    sp.rotation.set(C.pitch, C.yaw + p.spin + this.grindK * (Math.PI / 2), C.roll, 'YXZ');
-    sp.rotation.x += p.flip;
+    // turned round (switch): the course's lean, pitch and flips are put through the turn, so they still go the same
+    // way on the snow (a front flip still goes over forward down the hill)
+    sp.rotation.set(C.pitch * cs, C.yaw + p.spin + swY + this.grindK * (Math.PI / 2), C.roll * cs, 'YXZ');
+    sp.rotation.x += p.flip * yw;
     this.body.position.set(0, -0.9, 0);
     this.body.rotation.set(0, ski ? 0 : Math.PI / 2, 0);
     this.armL.rotation.set(C.aLx, C.aLy, C.aLz);
@@ -816,7 +878,7 @@ export class RiderModel {
     if (p.crashing) {
       const tt = p.tumble;
       const k = Math.max(0, 1 - tt * 0.9);
-      sp.rotation.set(tt * 9 * k + (1 - k) * 1.4, p.spin, Math.sin(tt * 7) * 0.8 * k);
+      sp.rotation.set(tt * 9 * k + (1 - k) * 1.4, p.spin + swY, Math.sin(tt * 7) * 0.8 * k);
       sp.position.y = 0.9 - (1 - k) * 0.6;
       this.armL.rotation.set(-2.6, 0, -1);
       this.armR.rotation.set(-2.6, 0, 1);

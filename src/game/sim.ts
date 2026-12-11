@@ -106,6 +106,14 @@ export interface RState {
   /** a stick flick still turning: radians of spin / flip left to add */
   flickSpin: number;
   flickFlip: number;
+  /** riding switch: a skier going backwards, a snowboarder with the other foot forward. Landing an odd number of half
+   * turns (180, 540, 900...) changes it; so does a quick tap back on the snow while switch (a turnaround). Nothing
+   * else changes: steering, speeds and tricks all work exactly the same either way. */
+  sw: boolean;
+  /** presentation: radians of a turnaround on the snow still to show (eases to 0) */
+  pivot: number;
+  /** how long the stick has been held back on the snow (a short tap while switch turns you around) */
+  backT: number;
   /** what this rider wears and their power looks */
   looks?: Looks;
   uber: number;
@@ -173,7 +181,7 @@ export interface RState {
   /** online: where a proxy is drawn relative to where it is simulated, eased to zero after each correction */
   vis?: { s: number; x: number; y: number };
   /** bot brain memory */
-  brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: number; tweakAt: number; targetX: number; itemWait: number; lane: number };
+  brain: { plan: number; spinDir: number; flipDir: number; grab: number; uber: number; tweakAt: number; targetX: number; itemWait: number; lane: number; swT: number };
 }
 
 export interface Proj {
@@ -263,6 +271,9 @@ export const CARNAGE_PTS_PER_SEC = 10000;
 export const carnageTime = (finishT: number, score: number): number => finishT - score / CARNAGE_PTS_PER_SEC;
 /** how long a shove's punch takes (seconds) */
 export const SHOVE_TIME = 0.4;
+/** riding switch: a tap back on the snow shorter than this turns you around; tricks landed switch are worth this much more */
+export const TURN_TAP = 0.25;
+export const SWITCH_BONUS = 1.1;
 /** how far (metres) past its sides an avalanche's spray knocks riders down (the view draws the spray this wide) */
 export const AVALANCHE_SPRAY = 2.5;
 
@@ -379,6 +390,9 @@ export class Sim {
         twist: 0,
         flickSpin: 0,
         flickFlip: 0,
+        sw: false,
+        pivot: 0,
+        backT: 0,
         looks: e.looks,
         uber: -1,
         uberT: 0,
@@ -427,7 +441,7 @@ export class Sim {
         jumpWas: false,
         itemWas: false,
         shoveWas: false,
-        brain: { plan: 0, spinDir: 1, flipDir: 0, grab: 1, uber: -1, tweakAt: 99, targetX: x, itemWait: 0, lane: 0 },
+        brain: { plan: 0, spinDir: 1, flipDir: 0, grab: 1, uber: -1, tweakAt: 99, targetX: x, itemWait: 0, lane: 0, swT: 0 },
       });
     });
     void n;
@@ -516,6 +530,7 @@ export class Sim {
     }
     const w = T.wAt(r.s);
     for (const k of ['shield', 'spinout', 'rocket', 'blizz', 'shoveCd', 'stumble', 'padCd', 'rampage', 'moon', 'magnet', 'noRail', 'shoveT'] as const) r[k] = Math.max(0, r[k] - dt);
+    if (r.pivot) r.pivot -= Math.sign(r.pivot) * Math.min(Math.abs(r.pivot), 12 * dt);
     // XTREME only lasts while you keep tricking. The clock runs everywhere but on a rail, and it only goes out on the
     // snow, so a trick still in the air at zero lands in time to fill it back up
     if (r.xtreme) {
@@ -702,6 +717,15 @@ export class Sim {
       r.chSpin *= Math.max(0, 1 - dt * 6);
       r.chFlip *= Math.max(0, 1 - dt * 6);
     }
+    // riding switch, a quick tap back (under a quarter second) turns you around to face forward again: a short brake,
+    // nothing more. Held longer it is just braking; riding forward, a tap back is only a tap of the brake.
+    // (a press that began in the air, or with jump held to wind up a back flip, never counts)
+    if (inp.jump) r.backT = TURN_TAP;
+    else if (inp.up < -0.3) r.backT += dt;
+    else {
+      if (r.sw && r.backT > 0 && r.backT < TURN_TAP && r.spinout <= 0) this.turnAround(r);
+      r.backT = 0;
+    }
     r.head += steer * turnRate * dt;
     // the board settles back toward the fall line
     r.head -= r.head * (inp.steer === 0 ? 2.2 : 0.6) * dt;
@@ -762,6 +786,13 @@ export class Sim {
     void w;
   }
 
+  /** riding switch, turn back round to face forward (on the snow) */
+  turnAround(r: RState): void {
+    r.sw = false;
+    // the turn is shown over a moment, toward the way you are leaning
+    r.pivot = (r.lean < 0 ? -1 : 1) * Math.PI;
+  }
+
   /** let go of an Uber (75% or more done): it counts when you land, and you can start another */
   private endUber(r: RState): void {
     if (r.uber < 0) return;
@@ -789,6 +820,7 @@ export class Sim {
 
   private takeOff(r: RState): void {
     r.airT = 0;
+    r.backT = TURN_TAP;
     r.spin = 0;
     r.flip = 0;
     r.spinV = 0;
@@ -1095,7 +1127,7 @@ export class Sim {
       this.takeOff(r);
       this.chamberJump(r, charged);
       r.fromRail = true;
-      this.bank(r, `${r.grindT >= 3 ? 'Long ' : ''}Rail Grind`, pts, book, false);
+      this.bank(r, `${r.sw ? 'Switch ' : ''}${r.grindT >= 3 ? 'Long ' : ''}Rail Grind`, r.sw ? Math.round(pts * SWITCH_BONUS) : pts, book, false);
       if (charged > 0) this.emit({ t: 'jump', r: r.idx });
       else {
         // a rail that ends at the snow: step straight down onto it and ride on
@@ -1147,6 +1179,8 @@ export class Sim {
     r.grounded = !onRail;
     // landing takes the crouch away: to jump again you wind up again from nothing
     r.charge = 0;
+    // (the stick still held back from a back flip is not a tap back on the snow)
+    r.backT = TURN_TAP;
     r.chSpin = r.chFlip = 0;
     const hard = Math.min(1, Math.max(0, -r.vy / 22));
     r.vy = 0;
@@ -1156,6 +1190,10 @@ export class Sim {
       return;
     }
     if (!this.proxying && !onRail) r.tally.air = Math.max(r.tally.air, r.airT);
+    // took off riding switch: these are switch tricks
+    const wasSw = r.sw;
+    // an odd number of half turns lands you facing the other way: ride on switch (or back out of it)
+    if (Math.abs(Math.round(r.spin / Math.PI)) % 2 === 1) r.sw = !r.sw;
     // the tricks of this jump
     const parts: string[] = [];
     const book: string[] = [];
@@ -1205,8 +1243,8 @@ export class Sim {
     }
     r.fromRail = false;
     if (pts > 0 && r.airT > 0.25) {
-      pts = Math.round(pts * (1 + r.stats.tricks * 0.03));
-      this.bank(r, parts.join(' + '), pts, book, ubers);
+      pts = Math.round(pts * (1 + r.stats.tricks * 0.03) * (wasSw ? SWITCH_BONUS : 1));
+      this.bank(r, (wasSw ? 'Switch ' : '') + parts.join(' + '), pts, book, ubers);
     }
     r.spin = r.flip = 0;
     r.spinV = r.flipV = 0;
@@ -1269,6 +1307,9 @@ export class Sim {
 
   private wipeout(r: RState): void {
     const lost = 0;
+    // you get back up facing forward
+    r.sw = false;
+    r.pivot = 0;
     r.crash = 1.6 - r.stats.stability * 0.06;
     r.tumble = 0;
     r.grounded = true;
@@ -1431,6 +1472,7 @@ export class Sim {
   private rampageStep(r: RState, dt: number): void {
     const T = this.track;
     r.crash = r.spinout = r.stumble = 0;
+    r.sw = false;
     r.grind = -1;
     r.spin = r.flip = 0;
     r.spinV = r.flipV = 0;

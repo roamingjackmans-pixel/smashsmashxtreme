@@ -110,6 +110,13 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
         inp.steer = bal;
       } else inp.steer = r.grind >= 0 ? Math.max(-1, Math.min(1, b.spinDir * 0.65 + bal * 0.6)) : b.spinDir;
     } else if (r.charge <= 0) b.plan = 0;
+    // riding switch: ride it out a moment, then a quick tap back turns them around
+    if (r.sw && r.grounded && r.grind < 0 && !inp.jump && r.charge <= 0) {
+      b.swT += dt;
+      const wait = 0.8 + (1 - sk) * 1.6;
+      if (b.swT > wait && b.swT < wait + 0.08) inp.up = -1;
+      else if (b.swT > wait + 1) b.swT = 0;
+    } else b.swT = 0;
   } else {
     // in the air: how long until we land?
     const g = 15 * (1.12 - r.stats.air * 0.02);
