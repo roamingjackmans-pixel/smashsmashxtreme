@@ -319,10 +319,11 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
     const lo = loadout(riderId);
     const lk = looksFor(riderId);
     const c = cosmeticById(tryOn ?? undefined);
-    if (c && c.cat === 'uber' && UBER_PREVIEW[c.slot!]) {
+    if (c && c.cat === 'uber' && UBER_PREVIEW[c.slot!] !== undefined) {
       // an Uber look: the rider doing those Ubers on repeat, wearing it
       view.showRider(riderId, lo.outfit, lo.gear, { ...lk, powers: { ...lk.powers, [c.slot!]: c.id } });
-      view.showUber = { slots: UBER_PREVIEW[c.slot!]!, look: c.id };
+      // one Uber of that kind, on repeat: the one on its first button (X+L1, X+L1+L2 or X+L2+R2), as you have them set
+      view.showUber = { slots: [uberOrderFor(riderId)[UBER_PREVIEW[c.slot!]!]], look: c.id };
       return;
     }
     if (c && c.cat === 'power') {
@@ -422,8 +423,8 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
 }
 
 /** a power look on its own, sized for the turntable */
-/** the Ubers an Uber look's Store preview plays, in turn: the four quick ones, the two long ones, the crazy one */
-const UBER_PREVIEW: Partial<Record<PowerSlot, number[]>> = { uber1: [0, 1, 2, 3], uber2: [4, 5], uber3: [6] };
+/** the button whose Uber an Uber look's Store preview plays on repeat: X+L1 for quick, X+L1+L2 for long, X+L2+R2 for the crazy one */
+const UBER_PREVIEW: Partial<Record<PowerSlot, number>> = { uber1: 0, uber2: 4, uber3: 6 };
 function powerPreview(id: string, slot: PowerSlot): THREE.Object3D {
   if (slot === 'rampage') {
     const b = beastLook(id);
