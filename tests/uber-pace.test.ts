@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { COURSES } from '../src/data/courses';
 import { UBER_BITS } from '../src/data/riders';
 import { Sim, UBER_SLOW, noInput, type Input, type SimEvent } from '../src/game/sim';
-import { uberShow, WIND_DOWN, type UberShow } from '../src/render/uberPace';
+import { LAND_FINISH, LOCK, uberShow, WIND_DOWN, type UberShow } from '../src/render/uberPace';
 
 const DT = 1 / 60;
 
@@ -158,7 +158,29 @@ describe('the Uber animation', () => {
       if (s) expect(s.t).toBeGreaterThan(t0);
     }
     expect(frames * DT).toBeCloseTo(WIND_DOWN, 1);
-    // touching down ends it at once
-    expect(uberShow({ slot: 3, t: 0.8, env: 1, out: 1 }, -1, 0, 0.7, false, DT)).toBeNull();
+    // a wipeout ends it at once; so does touching down still in it (that is a wipeout too)
+    expect(uberShow({ slot: 3, t: 0.8, env: 1, out: 1 }, -1, 0, 0.7, false, DT, true)).toBeNull();
+    expect(uberShow({ slot: 3, t: 0.8, env: 1, out: 1 }, 3, 0.8, 0.7, false, DT)).toBeNull();
+  });
+  it('winding down: the pose unwinds first, then the board or skis are back on for the last part', () => {
+    let s: UberShow | null = { slot: 3, t: 1, env: 1, out: 1 };
+    let lockedAt = -1;
+    for (let i = 0; s && i < 200; i++) {
+      s = uberShow(s, -1, 0, 0.7, true, DT);
+      if (s && s.out < LOCK && lockedAt < 0) lockedAt = i * DT;
+      if (s && s.out < LOCK) expect(s.env).toBe(0);
+    }
+    // a good half second in all, the last part with the gear back on the feet
+    expect(WIND_DOWN).toBeGreaterThanOrEqual(0.6);
+    expect(lockedAt).toBeCloseTo(WIND_DOWN * (1 - LOCK), 1);
+  });
+  it('landing while winding down finishes it quickly on the snow', () => {
+    let s: UberShow | null = { slot: 3, t: 1, env: 0.5, out: 0.7 };
+    let frames = 0;
+    while (s && frames < 100) {
+      s = uberShow(s, -1, 0, 0.7, false, DT);
+      frames++;
+    }
+    expect(frames * DT).toBeLessThanOrEqual(LAND_FINISH + DT);
   });
 });

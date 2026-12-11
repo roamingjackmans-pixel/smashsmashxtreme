@@ -150,6 +150,13 @@ export const sfx = {
   count: (go: boolean) => tone(go ? 880 : 440, go ? 0.5 : 0.18, 'square', 0.12),
   bump: () => noise(0.12, 400, 0.25),
   click: () => tone(1200, 0.04, 'square', 0.05),
+  /** the board or skis clicking back onto the boots at the end of an Uber */
+  clipIn: () => {
+    noise(0.06, 2600, 0.35, 'bandpass');
+    tone(1500, 0.05, 'square', 0.06);
+    noise(0.07, 2200, 0.4, 'bandpass', 0.08);
+    tone(1100, 0.06, 'square', 0.07, 1, 0.08);
+  },
   finish: () => [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.5, 'triangle', 0.12, 1, i * 0.1)),
   /** the rampaging yeti's bellow */
   roar: () => {

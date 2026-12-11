@@ -1,5 +1,5 @@
 // The race HUD: place, clock, score, boost meter with the XTREME letters, item slot, course progress, trick callouts.
-import { CARNAGE_PTS_PER_SEC, ITEM_INFO, xtremeCap, type Sim } from '../game/sim';
+import { CARNAGE_PTS_PER_SEC, GRAB_START, ITEM_INFO, xtremeCap, type Sim } from '../game/sim';
 import { XTREME } from '../data/tricks';
 
 const ord = (n: number) => `${n}<sup>${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}</sup>`;
@@ -148,7 +148,8 @@ export class Hud {
       }
       if (flips >= 0.5) bits.push(`${Math.round(flips)} flip${Math.round(flips) === 1 ? '' : 's'}`);
       if (deg >= 180) bits.push(String(deg));
-      if (r.grab) bits.push(r.tweak ? '<span class="chain">TWEAKED!</span>' : 'grab!');
+      // (a grab shows once it is in: only then does it count)
+      if (r.grab && r.grabHold >= GRAB_START) bits.push(r.tweak ? '<span class="chain">TWEAKED!</span>' : 'grab!');
       this.setLive(bits.join(' · ') + (r.chain > 0 ? ` <span class="chain">x${(1 + Math.min(8, r.chain + 1) * 0.25).toFixed(2)}</span>` : ''));
     } else if (r.grind >= 0) this.setLive(`Grinding ${r.grindT.toFixed(1)}s`);
     else this.setLive('');

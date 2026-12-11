@@ -12,6 +12,7 @@ import type { Looks } from '../data/cosmetics';
 import { ACC_BUILD, BOARD_BUILD, CLOTHES_DEF, HEAD_BUILD, SKI_BUILD, type Rig } from './cosmetics';
 
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { LOCK } from './uberPace';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
 const mats = new Map<string, THREE.Material>();
@@ -236,6 +237,8 @@ export interface PoseIn {
   spinning?: boolean;
   flipping?: boolean;
   grab: number;
+  /** how far into reaching the grab, 0..1 (omitted: all the way) */
+  grabIn?: number;
   tweak?: boolean;
   uber: Uber | null;
   uberT: number;
@@ -631,6 +634,12 @@ export class RiderModel {
     if (air) crouch = p.flipping ? 0.95 : 0.5;
     // on a rail: a steady boardslide crouch, or wound right down like on the snow when chambering a jump off it
     if (p.grinding) crouch = p.crouch > 0.02 ? 0.45 + p.crouch * 0.75 : 0.45;
+    // the end of an Uber: the board or skis are back under the feet, and the rider crouches right down, slaps them on
+    // with both hands and stands back up (the last LOCK of winding down)
+    const uOut = p.uberOut ?? 1;
+    const su = p.uber && p.uberEnv !== undefined && uOut < LOCK ? 1 - uOut / LOCK : -1;
+    const stomp = su < 0 ? 0 : smooth(Math.min(1, su / 0.25)) * (1 - smooth(Math.max(0, (su - 0.6) / 0.4)));
+    if (stomp > 0) crouch = Math.max(crouch, 0.5 + 0.75 * stomp);
     // crouch is a spring (so it overshoots a little after a landing)
     this.crouchV += ((crouch - this.crouchX) * 160 - this.crouchV * 15) * Math.min(dt, 0.05);
     this.crouchX = Math.max(0, Math.min(1.35, this.crouchX + this.crouchV * Math.min(dt, 0.05)));
@@ -790,6 +799,17 @@ export class RiderModel {
       T.hY += 1.25 * k;
       T.toY += 0.45 * k;
     }
+    if (stomp > 0) {
+      const mix = (cur: number, to: number) => cur + (to - cur) * stomp;
+      T.toX = mix(T.toX, 0.95);
+      T.aLx = mix(T.aLx, -0.55);
+      T.aRx = mix(T.aRx, -0.55);
+      T.aLz = mix(T.aLz, -0.2);
+      T.aRz = mix(T.aRz, 0.2);
+      T.fL = mix(T.fL, -0.15);
+      T.fR = mix(T.fR, -0.15);
+      T.hX = mix(T.hX, 0.35);
+    }
     // the whole-body lean of a grab is the rider's own, so it is mirrored with them (below)
     const roll0 = T.roll;
     const pitch0 = T.pitch;
@@ -799,7 +819,9 @@ export class RiderModel {
     const table = ski ? SKI_GRABS : BOARD_GRABS;
     const gp = p.grab ? table[p.grab] : null;
     if (gp && !p.uber) {
-      for (const [k, v] of Object.entries(gp.g)) T[k as keyof J] = v as number;
+      // reaching for it takes a moment (the grab only counts once it is in): the body moves into it over that time
+      const gk = smooth(Math.max(0, Math.min(1, p.grabIn ?? 1)));
+      for (const [k, v] of Object.entries(gp.g)) T[k as keyof J] += ((v as number) - T[k as keyof J]) * gk;
       // the tweak: its own moves, made big, and the whole body laid over (a different way for every grab)
       const tw = this.tweakK;
       if (tw > 0.01) {
@@ -836,7 +858,7 @@ export class RiderModel {
     const want = gp && p.tweak && !p.uber ? 1 : 0;
     this.tweakV += ((want - this.tweakK) * 420 - this.tweakV * 26) * Math.min(dt, 0.05);
     this.tweakK = Math.max(0, Math.min(1.25, this.tweakK + this.tweakV * Math.min(dt, 0.05)));
-    const fast = Math.min(1, dt * (gp ? (p.tweak ? 24 : 16) : p.shove ? 30 : 11));
+    const fast = Math.min(1, dt * (gp ? (p.tweak ? 24 : 12) : p.shove ? 30 : 11));
     for (const k of JOINTS) C[k] = this.first ? T[k] : C[k] + (T[k] - C[k]) * fast;
     this.first = false;
     this.grindK += ((p.grinding ? 1 : 0) - this.grindK) * Math.min(1, dt * 10);
@@ -874,7 +896,18 @@ export class RiderModel {
 
     if (this.movers.length) this.animateMovers(t, speed);
     let gearOff = false;
-    if (p.uber) gearOff = this.uberPose(p.uber, p.uberT / p.uber.time, t, p.uberEnv, p.uberOut ?? 1);
+    const env = p.uberEnv;
+    if (p.uber && (env === undefined || env > 0.002)) {
+      // easing in or winding down, the Uber's moves are blended with the rider's own pose (no snap at either end),
+      // and the board or skis fly between the trick and the feet
+      if (env !== undefined) this.saveLimbs();
+      gearOff = this.uberPose(p.uber, p.uberT / p.uber.time, t, env, uOut);
+      if (env !== undefined && env < 1) {
+        const s = smooth(env);
+        this.blendLimbs(s);
+        if (gearOff) this.gearBackToFeet(C, c, 1 - s);
+      }
+    }
     if (p.crashing) {
       const tt = p.tumble;
       const k = Math.max(0, 1 - tt * 0.9);
@@ -889,6 +922,65 @@ export class RiderModel {
       return;
     }
     if (!gearOff) this.gearToFeet(C, c);
+  }
+
+  /** the parts an Uber moves, as the rider's own pose left them */
+  private limbSave = new Float32Array(14 * 3);
+  private limbs(): THREE.Object3D[] {
+    return [this.armL, this.armR, this.foreL, this.foreR, this.thighL, this.thighR, this.shinL, this.shinR, this.head, this.body];
+  }
+  private saveLimbs(): void {
+    const L = this.limbs();
+    L.forEach((o, i) => {
+      this.limbSave[i * 3] = o.rotation.x;
+      this.limbSave[i * 3 + 1] = o.rotation.y;
+      this.limbSave[i * 3 + 2] = o.rotation.z;
+    });
+    this.limbSave[L.length * 3] = this.body.position.z;
+  }
+  /** s of the Uber's moves, the rest the rider's own pose */
+  private blendLimbs(s: number): void {
+    const L = this.limbs();
+    const S = this.limbSave;
+    L.forEach((o, i) => {
+      const r = o.rotation;
+      r.set(S[i * 3] + (r.x - S[i * 3]) * s, S[i * 3 + 1] + (r.y - S[i * 3 + 1]) * s, S[i * 3 + 2] + (r.z - S[i * 3 + 2]) * s);
+    });
+    const z0 = S[L.length * 3];
+    this.body.position.z = z0 + (this.body.position.z - z0) * s;
+  }
+
+  /** the board or skis on their way back from an Uber: k of the way from where the trick has them to under the feet,
+   * swinging up in an arc on the way so it reads as them coming back */
+  private gearBackToFeet(C: J, c: number, k: number): void {
+    const B = this.boardG;
+    const parts = this.ski ? [this.skiL, this.skiR] : [B];
+    B.updateMatrix();
+    for (const o of parts) o.updateMatrix();
+    const from = parts.map((o) => (o === B ? B.matrix.clone() : new THREE.Matrix4().multiplyMatrices(B.matrix, o.matrix)));
+    this.gearToFeet(C, c);
+    B.updateMatrix();
+    for (const o of parts) o.updateMatrix();
+    const kk = smooth(Math.max(0, Math.min(1, k)));
+    parts.forEach((o, i) => {
+      const to = o === B ? B.matrix : M1.multiplyMatrices(B.matrix, o.matrix);
+      to.decompose(V1, Q1, V3);
+      from[i].decompose(V2, Q2, V3);
+      V2.lerp(V1, kk);
+      V2.y += Math.sin(kk * Math.PI) * 0.35;
+      Q2.slerp(Q1, kk);
+      if (o !== B) {
+        o.position.copy(V2);
+        o.quaternion.copy(Q2);
+      } else {
+        B.position.copy(V2);
+        B.quaternion.copy(Q2);
+      }
+    });
+    if (this.ski) {
+      B.position.set(0, 0, 0);
+      B.quaternion.identity();
+    }
   }
 
   /** put the board (or each ski) under the boots */
@@ -947,7 +1039,8 @@ export class RiderModel {
     this.spinner.updateMatrix();
     M3.copy(this.spinner.matrix);
     // a whole-body turn: as it is, or (winding down) back round to upright the short way
-    const turn = (a: number) => (out < 1 ? (((a % TAU) + TAU + Math.PI) % TAU - Math.PI) * out : a);
+    const wk = Math.max(0, (out - LOCK) / (1 - LOCK));
+    const turn = (a: number) => (out < 1 ? (((a % TAU) + TAU + Math.PI) % TAU - Math.PI) * wk : a);
     const sp = this.spinner;
     const B = this.boardG;
     const ski = this.ski;

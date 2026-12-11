@@ -84,6 +84,8 @@ export interface RState {
   grab: number;
   grabsUsed: number[];
   grabTime: number;
+  /** how long the grab held now has been held (it counts once this reaches GRAB_START) */
+  grabHold: number;
   /** boost pressed while holding a grab: a tweak */
   tweak: boolean;
   tweakTime: number;
@@ -274,6 +276,8 @@ export const SHOVE_TIME = 0.4;
 /** riding switch: a tap back on the snow shorter than this turns you around; tricks landed switch are worth this much more */
 export const TURN_TAP = 0.25;
 export const SWITCH_BONUS = 1.1;
+/** how long reaching a grab takes: a grab only counts (points, a tweak) once it has been held this long */
+export const GRAB_START = 0.3;
 /** how far (metres) past its sides an avalanche's spray knocks riders down (the view draws the spray this wide) */
 export const AVALANCHE_SPRAY = 2.5;
 
@@ -377,6 +381,7 @@ export class Sim {
         grab: 0,
         grabsUsed: [],
         grabTime: 0,
+        grabHold: 0,
         tweak: false,
         tweakTime: 0,
         grabIn: 0,
@@ -646,7 +651,9 @@ export class Sim {
     // boost pads
     for (const p of T.pads) {
       if (Math.abs(p.s - r.s) < 2.2 && Math.abs(p.x - r.x) < 2.6 && r.grounded && r.padCd <= 0) {
-        r.v = Math.max(r.v, Math.min(cap + 7, r.v + 7));
+        // a real kick: about 40 km/h more (past your top speed), and a top-up of boost
+        r.v = Math.max(r.v, Math.min(cap + 11, r.v + 11));
+        r.boost = Math.min(1, r.boost + 0.15);
         r.padCd = 0.5;
         this.emit({ t: 'pad', r: r.idx });
       }
@@ -826,6 +833,7 @@ export class Sim {
     r.spinV = 0;
     r.flipV = 0;
     r.grab = 0;
+    r.grabHold = 0;
     r.grabsUsed = [];
     r.grabTime = 0;
     r.uber = -1;
@@ -964,10 +972,16 @@ export class Sim {
         r.flickFlip -= d;
       }
       // grabs, and X / boost while holding one tweaks it (not while an Uber is being called or done: its buttons are the Uber)
+      // A grab takes a moment to reach (GRAB_START): only once it is in does it count, so a tap of a grab button
+      // scores nothing, and only then can it be tweaked. Changing grabs starts the reach again.
       if (r.uber < 0) {
-        r.grab = r.uberWait >= 0 ? 0 : g;
-        r.tweak = r.grab !== 0 && inp.boost;
-        if (r.grab) {
+        const ng = r.uberWait >= 0 ? 0 : g;
+        if (ng !== r.grab) r.grabHold = 0;
+        r.grab = ng;
+        if (r.grab) r.grabHold += dt;
+        const inGrab = r.grab !== 0 && r.grabHold >= GRAB_START;
+        r.tweak = inGrab && inp.boost;
+        if (inGrab) {
           if (!r.grabsUsed.includes(r.grab)) r.grabsUsed.push(r.grab);
           r.grabTime += dt;
           if (r.tweak) r.tweakTime += dt;

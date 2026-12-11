@@ -1,8 +1,9 @@
 // The one WebGL renderer: draws a Sim (riders, items, effects) with a chase camera, or the Locker showroom.
 import * as THREE from 'three';
 import { riderById } from '../data/riders';
-import { AVALANCHE_SPRAY, SHOVE_TIME, uberRate, type RState, type Sim } from '../game/sim';
-import { uberShow, type UberShow } from './uberPace';
+import { AVALANCHE_SPRAY, GRAB_START, SHOVE_TIME, uberRate, type RState, type Sim } from '../game/sim';
+import { LOCK, uberShow, type UberShow } from './uberPace';
+import { sfx } from '../audio';
 import { buildWorld, type WorldBits } from './world';
 import { mat, RiderModel, setEnvMap } from './riderModel';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -26,7 +27,7 @@ class Particles {
   col: Float32Array;
   n: number;
   next = 0;
-  constructor(n: number, size: number, additive: boolean) {
+  constructor(n: number, size: number, additive: boolean, opacity = 0.9) {
     this.n = n;
     this.pos = new Float32Array(n * 3).fill(-99999);
     this.vel = new Float32Array(n * 3);
@@ -35,7 +36,7 @@ class Particles {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    this.pts = new THREE.Points(g, new THREE.PointsMaterial({ size, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, map: dotTex() }));
+    this.pts = new THREE.Points(g, new THREE.PointsMaterial({ size, vertexColors: true, transparent: true, opacity, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, map: dotTex() }));
     this.pts.frustumCulled = false;
   }
   spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, c: THREE.Color): void {
@@ -154,6 +155,8 @@ export class View {
   bigYetis = new Map<number, Beast>();
   spray = new Particles(700, 0.32, false);
   sparks = new Particles(400, 0.45, true);
+  /** the boost trail: faint, so the rider's legs still show through it */
+  boostFx = new Particles(300, 0.36, true, 0.28);
   fall: THREE.Points | null = null;
   camS = 0;
   camX = 0;
@@ -165,7 +168,7 @@ export class View {
   showroom: THREE.Group | null = null;
   showModel: RiderModel | null = null;
   /** dev: hold a grab / tweak / Uber on the Locker turntable (window.__sx.view.showPose = { grab: 3, tweak: true }) */
-  showPose: { angle?: number; grab?: number; tweak?: boolean; uber?: import('../data/riders').Uber; uberT?: number; sw?: boolean; ground?: boolean; lean?: number; grind?: boolean; shove?: number; shoveDir?: number } | null = null;
+  showPose: { angle?: number; grab?: number; tweak?: boolean; uber?: import('../data/riders').Uber; uberT?: number; sw?: boolean; ground?: boolean; lean?: number; grind?: boolean; shove?: number; shoveDir?: number; env?: number; out?: number; grabIn?: number } | null = null;
   scale = 1;
   private frameTimes: number[] = [];
   private t = 0;
@@ -198,7 +201,7 @@ export class View {
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.hemi, this.sun.target);
-    this.scene.add(this.spray.pts, this.sparks.pts);
+    this.scene.add(this.spray.pts, this.sparks.pts, this.boostFx.pts);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -419,8 +422,18 @@ export class View {
       const cur = r.uber >= 0 ? r.rider.ubers[r.uber] : null;
       const last = rv.uberShown ? r.rider.ubers[rv.uberShown.slot] : null;
       const ut = cur ?? last;
-      rv.uberShown = uberShow(rv.uberShown, r.uber, cur ? r.uberT / cur.time : 0, ut ? uberRate(r.stats) / ut.time : 0, !r.grounded && r.grind < 0 && r.crash <= 0, dt);
+      const was = rv.uberShown;
+      rv.uberShown = uberShow(was, r.uber, cur ? r.uberT / cur.time : 0, ut ? uberRate(r.stats) / ut.time : 0, !r.grounded && r.grind < 0, dt, r.crash > 0);
       const shown = rv.uberShown;
+      // the board or skis click back onto the feet: a flash of sparkle there (and a clack for your own rider)
+      if (was && shown && r.uber < 0 && was.out >= LOCK && shown.out < LOCK) {
+        T.world(S, X, Y + 0.1, tmp);
+        for (let j = 0; j < 22; j++) {
+          const a = (j / 22) * Math.PI * 2;
+          this.sparks.spawn(tmp.x, tmp.y, tmp.z, Math.cos(a) * 4, 1 + Math.random() * 2, Math.sin(a) * 4, 0.35, COL.white);
+        }
+        if (i === this.follow) sfx.clipIn();
+      }
       const uber = shown ? r.rider.ubers[shown.slot] : null;
       m.pose(
         {
@@ -437,6 +450,7 @@ export class View {
           spinning: r.spinV !== 0,
           flipping: r.flipV !== 0,
           grab: r.grab,
+          grabIn: r.grabHold / GRAB_START,
           tweak: r.tweak,
           uber,
           uberT: uber && shown ? shown.t * uber.time : 0,
@@ -521,8 +535,9 @@ export class View {
       if ((r.boosting || r.rocket > 0 || r.xtreme) && (r.grounded || r.grind >= 0)) {
         const c = boostColor(r.looks?.powers?.boost, this.t + i, COL.x) ?? (r.rocket > 0 ? COL.rocket : r.xtreme ? COL.x.setHSL((this.t * 0.6 + i * 0.1) % 1, 1, 0.6) : boostC);
         for (let j = 0; j < (r.boosting || r.rocket > 0 ? 2 : 1); j++) {
-          T.world(S - 0.8, X + (Math.random() - 0.5) * 0.5, Y + 0.4 + Math.random() * 0.8, tmp);
-          this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.45, c);
+          // (low and a little behind: it trails off the board or skis rather than covering the rider)
+          T.world(S - 1.1, X + (Math.random() - 0.5) * 0.5, Y + 0.15 + Math.random() * 0.45, tmp);
+          this.boostFx.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.45, c);
         }
       }
     });
@@ -551,6 +566,7 @@ export class View {
     }
     this.drawProjectiles(sim);
     this.spray.update(dt, 9);
+    this.boostFx.update(dt, 4);
     this.sparks.update(dt, 4);
     this.updateCamera(dt);
     if (this.fall) {
@@ -760,7 +776,7 @@ export class View {
       m.root.rotation.y = this.showPose?.angle ?? this.t * 0.6;
       const tr = Math.sin(this.t * 0.8);
       const P = this.showPose;
-      m.pose({ grounded: !P || !!P.ground || !!P.grind, crouch: 0, lean: P?.lean ?? (P ? 0 : Math.sin(this.t * 1.3) * 0.4), swYaw: P?.sw ? Math.PI : 0, shove: P?.shove, shoveDir: P?.shoveDir, speed: 12, tuck: false, spin: 0, flip: 0, grab: P?.grab ?? 0, tweak: P?.tweak ?? false, uber: P?.uber ?? null, uberT: P?.uberT ?? 0, tumble: 0, crashing: false, grinding: !!P?.grind, boosting: false, t: this.t }, dt);
+      m.pose({ grounded: !P || !!P.ground || !!P.grind, crouch: 0, lean: P?.lean ?? (P ? 0 : Math.sin(this.t * 1.3) * 0.4), swYaw: P?.sw ? Math.PI : 0, shove: P?.shove, shoveDir: P?.shoveDir, speed: 12, tuck: false, spin: 0, flip: 0, grab: P?.grab ?? 0, tweak: P?.tweak ?? false, uber: P?.uber ?? null, uberT: P?.uberT ?? 0, uberEnv: P?.env, uberOut: P?.out, grabIn: P?.grabIn, tumble: 0, crashing: false, grinding: !!P?.grind, boosting: false, t: this.t }, dt);
       void tr;
       // boots on the stand, so the board or skis sit on top of it rather than inside it
       m.root.position.y = 0.14;
