@@ -294,6 +294,12 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
     const lo = loadout(riderId);
     const lk = looksFor(riderId);
     const c = cosmeticById(tryOn ?? undefined);
+    if (c && c.cat === 'power' && UBER_PREVIEW[c.slot!]) {
+      // an Uber look: the rider doing those Ubers on repeat, wearing it
+      view.showRider(riderId, lo.outfit, lo.gear, { ...lk, powers: { ...lk.powers, [c.slot!]: c.id } });
+      view.showUber = { slots: UBER_PREVIEW[c.slot!]!, look: c.id };
+      return;
+    }
     if (c && c.cat === 'power') {
       view.showRider(riderId, lo.outfit, lo.gear, lk);
       view.showObject(powerPreview(c.id, c.slot!), 1);
@@ -391,6 +397,8 @@ function store(riderId: string, catSel: CosCat, back: () => void): void {
 }
 
 /** a power look on its own, sized for the turntable */
+/** the Ubers an Uber look's Store preview plays, in turn: the four quick ones, the two long ones, the crazy one */
+const UBER_PREVIEW: Partial<Record<PowerSlot, number[]>> = { uber1: [0, 1, 2, 3], uber2: [4, 5], uber3: [6] };
 function powerPreview(id: string, slot: PowerSlot): THREE.Object3D {
   if (slot === 'rampage') {
     const b = beastLook(id);
@@ -406,8 +414,7 @@ function powerPreview(id: string, slot: PowerSlot): THREE.Object3D {
     g.add(o);
   } else {
     // trails and bubbles: a sample on the stand
-    const UBER_COL: Record<string, number> = { 'p-ub-comet': 0xff7a1a, 'p-ub-orbit': 0x9a3dff, 'p-ub-nova': 0xfff2a8 };
-    const col = UBER_COL[id] ?? (slot === 'shield' ? (id === 'p-goldbubble' ? 0xffd84a : 0x39ff9a) : id === 'p-firetrail' ? 0xff6a00 : id === 'p-confetti' ? 0xffe14d : 0xff2bd0);
+    const col = slot === 'shield' ? (id === 'p-goldbubble' ? 0xffd84a : 0x39ff9a) : id === 'p-firetrail' ? 0xff6a00 : id === 'p-confetti' ? 0xffe14d : 0xff2bd0;
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.9, 24, 16), new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.55 }));
     m.position.y = 1;
     g.add(m);
