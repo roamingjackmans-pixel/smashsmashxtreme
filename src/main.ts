@@ -7,7 +7,7 @@ import { RIDERS, riderById, STAT_KEYS, STAT_NAMES, UBER_BUTTONS, UBER_TIERS, wit
 import { bookFor } from './data/tricks';
 import { CAT_NAMES, coinsFor, COSMETICS, cosmeticById, isSlotted, SLOT_NAMES, type CosCat, type Looks, type PowerSlot } from './data/cosmetics';
 import { avalancheLook, beastLook, cometLook, mineLook, paradeLook, snowballLook } from './render/cosmetics';
-import { botInput } from './game/bot';
+import { botInput, botLevel } from './game/bot';
 import { carnageTime, ITEM_INFO, noInput, Sim, type Entrant, type Input, type SimEvent } from './game/sim';
 import { endFrame, onDevice, PAD, padPressed, pollPad, readInput, rumble, touch, usingPad, wasPressed } from './input';
 import { padNav } from './ui/padnav';
@@ -1001,13 +1001,8 @@ function botUpgrades(riderId: string, prog: number): Partial<Stats> {
 function startSingle(riderId: string, courseId: string, event: EventKind, kind: 'career' | 'quick'): void {
   const course = courseById(courseId);
   const lo = loadout(riderId);
-  // the bots get better the further you get: harder courses, more golds
-  const golds = totalGolds();
-  // the first courses (Sunpeak, Neon Metroplex, Aurora Abyss, Sunscorch Dunes) stay gentle however many golds you
-  // have; from Drive-Thru Drop on, the bots keep climbing with you
-  const early = course.tier <= 1;
-  const skill = (early ? Math.min(0.78, 0.5 + golds * 0.01 + course.tier * 0.08) : Math.min(0.97, 0.45 + golds * 0.025 + course.tier * 0.13)) + (event === 'showoff' ? -0.1 : 0);
-  const prog = early ? Math.min(0.5, 0.1 + course.tier * 0.15 + golds * 0.012) : Math.min(1, 0.12 + course.tier * 0.3 + golds * 0.03);
+  // the bots get better the further you get with this rider: harder courses, and the golds this rider has won
+  const { skill, prog } = botLevel(course.tier, riderGolds(riderId), event === 'showoff');
   const nBots = kind === 'career' ? (event === 'showoff' ? 3 : 5) : quick.bots;
   // World Circuit races are clean races; Carnage has every item
   const items = kind === 'career' ? event === 'carnage' : quick.items;

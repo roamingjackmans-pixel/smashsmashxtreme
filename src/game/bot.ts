@@ -6,6 +6,18 @@ import { UBER_BITS } from '../data/riders';
 
 const GRABS = [1, 2, 4, 8, 5, 3, 10, 12];
 
+/**
+ * How good a run's bots are: skill (0-1, how well they ride) and prog (0-1, how built-up their gear and upgrades are),
+ * from the course's tier and the golds the player's current rider has won (that rider's own, never every rider's
+ * added up). The first courses (tiers 0-1) stay gentle however many golds; from tier 2 on the bots keep climbing.
+ */
+export function botLevel(tier: number, golds: number, showoff: boolean): { skill: number; prog: number } {
+  const early = tier <= 1;
+  const skill = (early ? Math.min(0.78, 0.5 + golds * 0.01 + tier * 0.08) : Math.min(0.97, 0.45 + golds * 0.025 + tier * 0.13)) + (showoff ? -0.1 : 0);
+  const prog = early ? Math.min(0.5, 0.1 + tier * 0.15 + golds * 0.012) : Math.min(1, 0.12 + tier * 0.3 + golds * 0.03);
+  return { skill, prog };
+}
+
 export function botInput(sim: Sim, r: RState, dt: number): Input {
   const inp = noInput();
   const T = sim.track;
