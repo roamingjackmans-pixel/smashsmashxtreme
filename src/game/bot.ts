@@ -7,16 +7,27 @@ import { UBER_BITS } from '../data/riders';
 const GRABS = [1, 2, 4, 8, 5, 3, 10, 12];
 
 /**
- * How good a run's bots are: skill (0-1, how well they ride) and prog (0-1, how built-up their gear and upgrades are),
- * from the course's tier and the golds the player's current rider has won (that rider's own, never every rider's
- * added up). The first courses (tiers 0-1) stay gentle however many golds; from tier 2 on the bots keep climbing.
+ * How good a run's bots are, from the course's tier and the golds the player's current rider has won (that rider's own):
+ * skill (0-1, how well they ride), gear (which of their six boards or skis: never better than the ones this rider's
+ * golds have unlocked) and up (stat points spent on upgrades, a little under what this rider has earned). Kept easy
+ * enough that a fast rider who rides well wins, while a slow one has to ride close to perfectly to beat the fast bots.
  */
-export function botLevel(tier: number, golds: number, showoff: boolean): { skill: number; prog: number } {
-  const early = tier <= 1;
-  const skill = (early ? Math.min(0.78, 0.5 + golds * 0.01 + tier * 0.08) : Math.min(0.97, 0.45 + golds * 0.025 + tier * 0.13)) + (showoff ? -0.1 : 0);
-  const prog = early ? Math.min(0.5, 0.1 + tier * 0.15 + golds * 0.012) : Math.min(1, 0.12 + tier * 0.3 + golds * 0.03);
-  return { skill, prog };
+export function botLevel(tier: number, golds: number, showoff: boolean): { skill: number; gear: number; up: number } {
+  const g = Math.max(0, golds);
+  const skill = Math.min(SKILL_MAX, SKILL0 + tier * SKILL_TIER + g * SKILL_GOLD) + (showoff ? -0.1 : 0);
+  // the gear a rider's golds unlock: 0, 1, 2, 3, 4 golds, then the best at 6
+  const gear = Math.max(0, Math.min(5, (g >= 6 ? 5 : Math.min(4, g)) + GEAR_OFF));
+  const up = Math.min(12, g * UP_GOLD);
+  return { skill, gear, up };
 }
+// tuned with a sweep of whole races on every course: a good fast rider (Brick, Marco) wins 80-100% at every stage;
+// a slow one (Fern, Roxy) mostly loses unless they ride near-perfectly (then about half)
+const SKILL0 = 0.4;
+const SKILL_TIER = 0.06;
+const SKILL_GOLD = 0.02;
+const SKILL_MAX = 0.85;
+const GEAR_OFF = 0;
+const UP_GOLD = 0.45;
 
 export function botInput(sim: Sim, r: RState, dt: number): Input {
   const inp = noInput();

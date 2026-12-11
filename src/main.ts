@@ -922,7 +922,7 @@ function lobby(): void {
     (d.querySelector('#er') as HTMLElement).textContent = 'Invite link copied.';
   });
   on(d, '[data-start]', () => {
-    const m = online.start(account.user!.id, () => botsFor(online.seats.map((s) => s.riderId), online.cfg.bots, 0.65));
+    const m = online.start(account.user!.id, () => botsFor(online.seats.map((s) => s.riderId), online.cfg.bots, 0.65, 3, 3.6));
     startOnline(m);
   });
 }
@@ -967,24 +967,23 @@ function randomLooks(disc: 'board' | 'ski'): Looks {
 }
 
 /**
- * The bots of a run: how well they ride (skill), and, as you get further (`prog` 0..1), the better boards and skis
- * and the upgrade points they have spent, like yours: late on, beating them takes a built-up rider and good riding.
+ * The bots of a run: how well they ride (skill), which of their boards or skis they ride (gear, 0-5) and the stat points
+ * they have spent on upgrades (up): in single player all three come from `botLevel`, so they grow with your rider.
  */
-function botsFor(exclude: string[], n: number, skill: number, prog = 0.3): Entrant[] {
+function botsFor(exclude: string[], n: number, skill: number, gear: number, up: number): Entrant[] {
   const pool = RIDERS.filter((r) => !exclude.includes(r.id)).sort(() => Math.random() - 0.5);
   const out: Entrant[] = [];
   for (let i = 0; i < n; i++) {
     const r = pool[i % pool.length];
-    const tier = Math.min(5, Math.floor(Math.max(skill, prog) * 6));
-    out.push({ riderId: r.id, name: r.name, outfit: 0, gear: gearFor(r.discipline)[tier].id, local: true, human: false, bot: true, skill: Math.max(0.15, Math.min(1, skill + (Math.random() - 0.5) * 0.2)), up: botUpgrades(r.id, prog), looks: randomLooks(r.discipline) });
+    out.push({ riderId: r.id, name: r.name, outfit: 0, gear: gearFor(r.discipline)[gear].id, local: true, human: false, bot: true, skill: Math.max(0.15, Math.min(1, skill + (Math.random() - 0.5) * 0.2)), up: botUpgrades(r.id, up), looks: randomLooks(r.discipline) });
   }
   return out;
 }
 
-/** a bot's spent upgrade points: up to +12 in all as you progress, a few at a time round its stats (best ones first) */
-function botUpgrades(riderId: string, prog: number): Partial<Stats> {
+/** a bot's spent upgrade points: `total` stat points (at most +12), a few at a time round its stats (best ones first) */
+function botUpgrades(riderId: string, total: number): Partial<Stats> {
   const r = riderById(riderId);
-  let pts = Math.round((Math.max(0, Math.min(1, prog)) * 12) / POINT_VALUE);
+  let pts = Math.round(Math.max(0, Math.min(12, total)) / POINT_VALUE);
   const order = [...STAT_KEYS].sort((a, b) => r.stats[b] - r.stats[a]);
   const spent: Partial<Record<keyof Stats, number>> = {};
   for (let k = 0; pts > 0 && k < 1000; k++) {
@@ -1002,12 +1001,12 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
   const course = courseById(courseId);
   const lo = loadout(riderId);
   // the bots get better the further you get with this rider: harder courses, and the golds this rider has won
-  const { skill, prog } = botLevel(course.tier, riderGolds(riderId), event === 'showoff');
+  const { skill, gear, up } = botLevel(course.tier, riderGolds(riderId), event === 'showoff');
   const nBots = kind === 'career' ? (event === 'showoff' ? 3 : 5) : quick.bots;
   // World Circuit races are clean races; Carnage has every item
   const items = kind === 'career' ? event === 'carnage' : quick.items;
   const me: Entrant = { riderId, name: riderName(riderId), outfit: 0, gear: lo.gear, local: true, human: true, bot: false, up: upgradeStats(riderId), looks: looksFor(riderId), uberOrder: uberOrderFor(riderId) };
-  const bots = botsFor([riderId], nBots, skill, prog);
+  const bots = botsFor([riderId], nBots, skill, gear, up);
   // you start in the middle of the pack
   const entrants = [...bots];
   entrants.splice(Math.min(bots.length, 2), 0, me);
