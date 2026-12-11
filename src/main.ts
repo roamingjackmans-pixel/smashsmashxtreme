@@ -406,7 +406,8 @@ function powerPreview(id: string, slot: PowerSlot): THREE.Object3D {
     g.add(o);
   } else {
     // trails and bubbles: a sample on the stand
-    const col = slot === 'shield' ? (id === 'p-goldbubble' ? 0xffd84a : 0x39ff9a) : id === 'p-firetrail' ? 0xff6a00 : id === 'p-confetti' ? 0xffe14d : 0xff2bd0;
+    const UBER_COL: Record<string, number> = { 'p-ub-comet': 0xff7a1a, 'p-ub-orbit': 0x9a3dff, 'p-ub-nova': 0xfff2a8 };
+    const col = UBER_COL[id] ?? (slot === 'shield' ? (id === 'p-goldbubble' ? 0xffd84a : 0x39ff9a) : id === 'p-firetrail' ? 0xff6a00 : id === 'p-confetti' ? 0xffe14d : 0xff2bd0);
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.9, 24, 16), new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.55 }));
     m.position.y = 1;
     g.add(m);

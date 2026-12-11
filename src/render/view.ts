@@ -8,9 +8,13 @@ import { buildWorld, type WorldBits } from './world';
 import { mat, RiderModel, setEnvMap } from './riderModel';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { avalancheLook, beastLook, boostColor, cometLook, mineLook, paradeLook, shieldColor, snowballLook, type Beast } from './cosmetics';
+import { uberLookSlot } from '../data/cosmetics';
 
 const tmp = { x: 0, y: 0, z: 0 };
 const VA = new THREE.Vector3();
+const VU = new THREE.Vector3();
+const VA2 = new THREE.Vector3();
+const VB2 = new THREE.Vector3();
 const V = new THREE.Vector3();
 const V2 = new THREE.Vector3();
 const Q = new THREE.Quaternion();
@@ -157,6 +161,8 @@ export class View {
   sparks = new Particles(400, 0.45, true);
   /** the boost trail: faint, so the rider's legs still show through it */
   boostFx = new Particles(300, 0.36, true, 0.28);
+  /** Uber looks: trails, orbits and bursts while an Uber is done */
+  uberFx = new Particles(1200, 0.42, false, 0.9);
   fall: THREE.Points | null = null;
   camS = 0;
   camX = 0;
@@ -201,7 +207,7 @@ export class View {
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.hemi, this.sun.target);
-    this.scene.add(this.spray.pts, this.sparks.pts, this.boostFx.pts);
+    this.scene.add(this.spray.pts, this.sparks.pts, this.boostFx.pts, this.uberFx.pts);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -514,6 +520,11 @@ export class View {
           this.sparks.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 1.5, 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 1.5, 0.5, COL.glow.setHex(glowC));
         }
       }
+      // an Uber look: what this rider's Uber tricks look like (a power look, so everyone sees it)
+      if (shown && r.crash <= 0) {
+        const look = r.looks?.powers?.[uberLookSlot(shown.slot)];
+        if (look) this.uberLook(look, rv, i, S, X, Y, r.v, shown.env, !was || was.slot !== shown.slot, camP, hgt);
+      }
       if (rv.tag) {
         rv.tag.position.set(m.root.position.x, m.root.position.y + 2.4, m.root.position.z);
         rv.tag.visible = this.camera.position.distanceToSquared(m.root.position) > 64;
@@ -567,6 +578,7 @@ export class View {
     this.drawProjectiles(sim);
     this.spray.update(dt, 9);
     this.boostFx.update(dt, 4);
+    this.uberFx.update(dt, 1.5);
     this.sparks.update(dt, 4);
     this.updateCamera(dt);
     if (this.fall) {
@@ -718,6 +730,75 @@ export class View {
   // ------------------------------------------------------------------ the Locker / rider select turntable
 
   /** a power look (a T-Rex, a fireball...) on the turntable instead of a rider */
+  /** one frame of an Uber look on a rider: k how far into the Uber's pose (fades in and out with it), start true on
+   * its first frame. The rider moves on and the sparks stay put, so whatever is let off draws a trail. */
+  private uberLook(id: string, rv: RiderView, i: number, S: number, X: number, Y: number, v: number, k: number, start: boolean, camP: THREE.Vector3, hgt: number): void {
+    const T = this.sim!.track;
+    const tmp = VU;
+    const c = COL.glow;
+    // sparks carry most of the rider's speed, so a trail stays a few metres long behind them (never streaming back
+    // into the camera)
+    T.world(S, X, Y, VA2);
+    T.world(S + 1, X, Y, VB2);
+    VB2.sub(VA2).normalize();
+    const fx = {
+      spawn: (x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, col: THREE.Color, carry = 0.75) =>
+        this.uberFx.spawn(x, y, z, vx + VB2.x * v * carry, vy + VB2.y * v * carry, vz + VB2.z * v * carry, life, col),
+    };
+    let aura = -1;
+    let auraScale = 3.4;
+    if (id === 'p-ub-comet') {
+      // Comet Tail: the rider blazes, flames licking up off them and streaming away behind
+      for (let j = 0; j < Math.round(9 * k); j++) {
+        T.world(S, X + (Math.random() - 0.5) * 1.0, Y + Math.random() * 1.7, tmp);
+        fx.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 1.5, 1.5 + Math.random() * 2.5, (Math.random() - 0.5) * 1.5, 0.3 + Math.random() * 0.35, c.setHSL(0.01 + Math.random() * 0.11, 1, 0.45 + Math.random() * 0.12), 0.8);
+      }
+      aura = c.setHSL(0.06 + Math.sin(this.t * 23) * 0.02, 1, 0.55).getHex();
+    } else if (id === 'p-ub-orbit') {
+      // Neon Orbit: two neon streaks, cyan and magenta, circling the rider and leaving a spiral behind
+      for (let side = 0; side < 2; side++) {
+        for (let j = 0; j < 3; j++) {
+          const a = (this.t - j * 0.006) * 11 + side * Math.PI + i;
+          T.world(S + Math.sin(a) * 1.25, X + Math.cos(a) * 1.25, Y + 0.95 + Math.sin(a * 0.5) * 0.45, tmp);
+          fx.spawn(tmp.x, tmp.y, tmp.z, 0, 0.2, 0, 0.5, c.setHex(side ? 0xff3df0 : 0x39f3ff).multiplyScalar(k), 0.85);
+        }
+      }
+      aura = 0x9a3dff;
+    } else if (id === 'p-ub-nova') {
+      // Supernova: goes off in a huge rainbow burst, then keeps throwing out sparks of every colour, in a pulsing halo
+      const n = start ? 110 : Math.round(5 * k);
+      const sp = start ? 13 : 6;
+      T.world(S, X, Y + 0.95, tmp);
+      for (let j = 0; j < n; j++) {
+        const u = Math.random() * 2 - 1;
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(1 - u * u) * sp * (0.6 + Math.random() * 0.4);
+        fx.spawn(tmp.x, tmp.y, tmp.z, Math.cos(a) * r, u * sp, Math.sin(a) * r, start ? 0.9 : 0.6, c.setHSL(Math.random(), 1, 0.55), 0.9);
+      }
+      aura = c.setHSL((this.t * 1.6) % 1, 1, 0.6).getHex();
+      auraScale = 5 + Math.sin(this.t * 12) * 0.8;
+    }
+    if (aura < 0) return;
+    const m = rv.model;
+    const am = rv.aura.material as THREE.SpriteMaterial;
+    am.color.setHex(aura);
+    am.opacity = 0.75 * k;
+    rv.aura.position.set(m.root.position.x, m.root.position.y + 0.95, m.root.position.z);
+    VA.subVectors(rv.aura.position, camP).setY(0).normalize();
+    rv.aura.position.addScaledVector(VA, 0.7);
+    rv.aura.scale.setScalar(auraScale);
+    rv.aura.visible = true;
+    if (id === 'p-ub-nova') {
+      const rm = rv.ring.material as THREE.MeshBasicMaterial;
+      rm.color.setHex(aura);
+      rm.opacity = k * Math.max(0.2, 1 - hgt * 0.1);
+      rv.ring.position.set(rv.shadow.position.x, rv.shadow.position.y + 0.03, rv.shadow.position.z);
+      rv.ring.rotation.set(-Math.PI / 2, 0, this.t * 3);
+      rv.ring.scale.setScalar(3.5 + Math.sin(this.t * 12) * 0.6);
+      rv.ring.visible = true;
+    }
+  }
+
   showObject(obj: THREE.Object3D | null, scale = 1): void {
     if (this.showExtra) this.showExtra.removeFromParent();
     this.showExtra = obj;
