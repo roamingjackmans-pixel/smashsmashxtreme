@@ -965,8 +965,11 @@ function startSingle(riderId: string, courseId: string, event: EventKind, kind: 
   const lo = loadout(riderId);
   // the bots get better the further you get: harder courses, more golds
   const golds = totalGolds();
-  const skill = Math.min(0.97, 0.45 + golds * 0.025 + course.tier * 0.13 + (event === 'showoff' ? -0.1 : 0));
-  const prog = Math.min(1, 0.12 + course.tier * 0.3 + golds * 0.03);
+  // the first courses (Sunpeak, Neon Metroplex, Aurora Abyss, Sunscorch Dunes) stay gentle however many golds you
+  // have; from Drive-Thru Drop on, the bots keep climbing with you
+  const early = course.tier <= 1;
+  const skill = (early ? Math.min(0.78, 0.5 + golds * 0.01 + course.tier * 0.08) : Math.min(0.97, 0.45 + golds * 0.025 + course.tier * 0.13)) + (event === 'showoff' ? -0.1 : 0);
+  const prog = early ? Math.min(0.5, 0.1 + course.tier * 0.15 + golds * 0.012) : Math.min(1, 0.12 + course.tier * 0.3 + golds * 0.03);
   const nBots = kind === 'career' ? (event === 'showoff' ? 3 : 5) : quick.bots;
   // World Circuit races are clean races; Carnage has every item
   const items = kind === 'career' ? event === 'carnage' : quick.items;
