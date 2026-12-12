@@ -63,8 +63,8 @@ describe('holding Ubers', () => {
     for (let i = 0; i < 600 && !o.r.grounded; i++) o.step({});
     expect(o.r.crash).toBeGreaterThan(0);
   });
-  it('takes 40% longer than its listed time at the base rate', () => {
-    expect(UBER_SLOW).toBe(1.4);
+  it('takes 15% longer than its listed time at the base rate (the gear flying back on comes after)', () => {
+    expect(UBER_SLOW).toBe(1.15);
   });
   it('two Ubers at 125% are worth more than one held to 250%', () => {
     const one = () => {

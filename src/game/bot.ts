@@ -1,7 +1,7 @@
 // Bots: pick a line (ramps, rails, item boxes, the inside of turns), dodge rocks, trick to fit the air they get,
 // boost and use items. `skill` (0-1) is how well they do all of it.
 import type { Input, RState, Sim } from './sim';
-import { airRates, noInput, uberRate } from './sim';
+import { airRates, noInput, UBER_GEAR_BACK, uberRate } from './sim';
 import { UBER_BITS } from '../data/riders';
 
 const GRABS = [1, 2, 4, 8, 5, 3, 10, 12];
@@ -156,7 +156,7 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
       // an Uber that fits this air
       b.uber = -1;
       if (r.xtreme && R() < 0.85) {
-        const fits = r.rider.ubers.map((u, i) => [i, u.time / uberRate(r.stats)] as const).filter(([, d]) => d + 0.3 < tLand);
+        const fits = r.rider.ubers.map((u, i) => [i, u.time / uberRate(r.stats)] as const).filter(([, d]) => d + UBER_GEAR_BACK + 0.3 < tLand);
         if (fits.length) b.uber = fits[Math.floor(R() * fits.length)][0];
       }
       if (!r.chamber && R() < 0.6) b.spinDir = R() < 0.5 ? -1 : 1;
@@ -172,7 +172,7 @@ export function botInput(sim: Sim, r: RState, dt: number): Input {
       const left = tLand - 0.3 - margin * 0.5;
       // (it plays to 100% by itself; past that only the good ones hold on, while there is air)
       // (and leave time to wind down and get the gear back on before touchdown)
-      const keep = p < 1 || (sk > 0.6 && left > 0.85);
+      const keep = p < 1 || (sk > 0.6 && left > UBER_GEAR_BACK + 0.6);
       if (keep) inp.grabs = UBER_BITS[r.uber];
     } else if (r.uber < 0) {
       // keep the rotation going while the rest of it fits

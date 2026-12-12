@@ -1,3 +1,4 @@
+import { LOCK, WIND_DOWN } from '../render/uberPace';
 // One run down a mountain: the riders, their physics and tricks, item boxes, items in flight, places and the clock.
 // The same code runs every rider; `local` riders are simulated here (you, and the bots when you host), the others are
 // moved by network snapshots (net/online.ts).
@@ -122,6 +123,8 @@ export interface RState {
   uberT: number;
   /** an Uber was started this jump (bots do one a jump; people can go again once one ends) */
   uberUsed: boolean;
+  /** seconds left getting the board or skis back on the feet after letting go of an Uber: touch down first, wipe out */
+  uberDown: number;
   /** the Ubers finished this jump (let go of), and how far each got (0.75 and up; past 1 if held on) */
   uberRuns: { slot: number; p: number }[];
   crash: number;
@@ -297,15 +300,18 @@ export function jumpPop(charge: number): number {
 }
 /** how fast an Uber plays (its listed time is divided by this): quicker for riders with more Tricks */
 export function uberRate(st: Stats): number {
-  // (Ubers take 40% longer than they used to, and play 40% slower)
+  // (Ubers take 15% longer than their listed time; after one the board or skis must be back on before touchdown)
   return (1.15 + st.tricks * 0.035) / UBER_SLOW;
 }
 /** how much longer an Uber takes than its listed time at the base rate */
-export const UBER_SLOW = 1.4;
+export const UBER_SLOW = 1.15;
 /** an Uber held on past 100% earns this much of its points again per extra 100% */
 export const UBER_EXTRA = 0.6;
 /** each Uber after the first in one jump multiplies the jump's Uber points: two short ones beat one long one */
 export const UBER_COMBO = 0.5;
+/** after letting go of an Uber, the board or skis take this long to fly back onto the feet (render/uberPace.ts shows
+ * exactly that): touching down before then is a wipeout */
+export const UBER_GEAR_BACK = WIND_DOWN * (1 - LOCK);
 /** how much of a jump's lift a rider gets: a little for the low-Air starters, the full jump with Air 12 */
 export function airScale(st: Stats): number {
   return 0.55 + st.air * 0.04;
@@ -404,6 +410,7 @@ export class Sim {
         uber: -1,
         uberT: 0,
         uberUsed: false,
+        uberDown: 0,
         uberRuns: [],
         crash: 0,
         grind: -1,
@@ -520,6 +527,7 @@ export class Sim {
     r.grab = 0;
     r.uber = -1;
     r.uberRuns = [];
+    r.uberDown = 0;
   }
 
   private ride(r: RState, inp: Input, dt: number): void {
@@ -812,6 +820,7 @@ export class Sim {
     r.uberRuns.push({ slot: r.uber, p: r.uberT / r.rider.ubers[r.uber].time });
     r.uber = -1;
     r.uberT = 0;
+    r.uberDown = UBER_GEAR_BACK;
   }
 
   /** a chambered jump (off the snow or a rail): wound up with the stick while crouched, it leaves already turning */
@@ -846,6 +855,7 @@ export class Sim {
     r.uberT = 0;
     r.uberUsed = false;
     r.uberRuns = [];
+    r.uberDown = 0;
     r.tweak = false;
     r.tweakTime = 0;
     r.chamber = 0;
@@ -901,12 +911,14 @@ export class Sim {
           r.uber = slot;
           r.uberT = 0;
           r.uberUsed = true;
+          r.uberDown = 0;
           r.grab = 0;
           r.grabsUsed = [];
           this.emit({ t: 'uberStart', r: r.idx, name: r.rider.ubers[slot].name });
         }
       }
     }
+    if (r.uberDown > 0) r.uberDown = Math.max(0, r.uberDown - dt);
     if (r.uber >= 0) {
       // it always plays to 100% (let go before then and it finishes itself); hold its buttons past 100% for more points,
       // and let go to end it. Still in it when you touch down is a wipeout: an Uber only lands once it is done.
@@ -1191,8 +1203,8 @@ export class Sim {
     r.flickSpin = r.flickFlip = 0;
     const spinErr = Math.abs(r.spin - Math.round(r.spin / Math.PI) * Math.PI);
     const flipErr = Math.abs(r.flip - Math.round(r.flip / (2 * Math.PI)) * 2 * Math.PI);
-    // still in an Uber at touchdown (held on too long, or let go before 75% and it had not got there): a wipeout
-    const inUber = r.uber >= 0;
+    // still in an Uber at touchdown, or the board or skis not yet back on the feet after one: a wipeout
+    const inUber = r.uber >= 0 || r.uberDown > 0;
     const grabbing = !onRail && r.grab !== 0 && STAT(st, 'stability') < 7;
     const bad = spinErr > tol || flipErr > tol * 1.1 || inUber || grabbing;
     r.y = gy;
@@ -1271,6 +1283,7 @@ export class Sim {
     r.grab = 0;
     r.uber = -1;
     r.uberRuns = [];
+    r.uberDown = 0;
     r.tweak = false;
     r.twist = 0;
     r.chamber = 0;
@@ -1339,6 +1352,7 @@ export class Sim {
     r.grab = 0;
     r.uber = -1;
     r.uberRuns = [];
+    r.uberDown = 0;
     r.chain = 0;
     r.v *= 0.45;
     if (r.xtreme) {
@@ -1499,6 +1513,7 @@ export class Sim {
     r.grab = 0;
     r.uber = -1;
     r.uberRuns = [];
+    r.uberDown = 0;
     r.v += (41.7 - r.v) * Math.min(1, dt * 2.5);
     const ls = T.lanes(r.s + 25);
     let lane = ls[0];

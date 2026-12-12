@@ -44,7 +44,7 @@ export function packState(r: RState, t: number): number[] {
     r2(r.spinout), r2(r.rocket), r2(r.stumble), r2(r.moon), r2(r.rampage), r2(r.shield), r2(r.xtremeT),
     r2(inp.steer), r2(inp.up), inFl, inp.grabs, r.chamber, r.chDir, r2(r.grindT),
     r2(r.magnet), r2(r.bal), r2(r.balV), r2(r.shoveT), r.shoveDir, r2(r.xtremeAge),
-    r.sw ? 1 : 0, r2(r.pivot), r2(r.backT), r2(r.grabHold),
+    r.sw ? 1 : 0, r2(r.pivot), r2(r.backT), r2(r.grabHold), r2(r.uberDown),
   ];
 }
 
@@ -85,6 +85,7 @@ function setState(r: RState, d: number[]): void {
   r.pivot = d[47] ?? 0;
   r.backT = d[48] ?? 0;
   r.grabHold = d[49] ?? 0;
+  r.uberDown = d[50] ?? 0;
   r.flickSpin = r.flickFlip = 0;
 }
 function inputOf(d: number[]): Input {
