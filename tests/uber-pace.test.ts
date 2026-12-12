@@ -83,6 +83,8 @@ describe('holding Ubers', () => {
         for (let i = 0; i < 1000 && progress(o) < 1.25; i++) o.step({ grabs: bits });
         o.step({}, 3);
         expect(o.r.uber).toBe(-1);
+        // (the next one waits for the gear to be back on)
+        for (let i = 0; i < 200 && o.r.uberDown > 0; i++) o.step({});
       }
       land(o);
       expect(o.r.crash).toBe(0);
@@ -130,6 +132,10 @@ describe('holding Ubers', () => {
     for (let i = 0; i < 400 && progress(o) < 1; i++) o.step({ grabs: UBER_BITS[0] });
     o.step({}, 3);
     expect(o.r.uber).toBe(-1);
+    // not until the board or skis are back on the feet
+    o.step({ boost: true, grabs: UBER_BITS[2] }, 8);
+    expect(o.r.uber).toBe(-1);
+    for (let i = 0; i < 200 && o.r.uberDown > 0; i++) o.step({});
     o.step({ boost: true, grabs: UBER_BITS[2] }, 8);
     expect(o.r.uber).toBe(2);
     for (let i = 0; i < 400 && progress(o) < 1; i++) o.step({ grabs: UBER_BITS[2] });

@@ -896,7 +896,10 @@ export class Sim {
     // XTREME lit: X and a grab together call an Uber, whichever was pressed first (after it, X + a grab is a tweak again)
     const boostStarted = inp.boost && !r.boostIn;
     r.boostIn = inp.boost;
-    if (r.xtreme && r.uber < 0 && r.uberWait < 0 && inp.boost && (inp.grabs & 15) && (grabStarted || boostStarted)) {
+    // after an Uber nothing new starts until the board or skis are back on the feet; buttons held through that start
+    // the next move the moment they are
+    const gearBack = r.uberDown > 0 && r.uberDown <= dt;
+    if (r.xtreme && r.uber < 0 && r.uberWait < 0 && (r.uberDown <= 0 || gearBack) && inp.boost && (inp.grabs & 15) && (grabStarted || boostStarted || gearBack)) {
       r.uberWait = 0.1;
       r.uberBits = 0;
     }
@@ -993,7 +996,7 @@ export class Sim {
       // A grab takes a moment to reach (GRAB_START): only once it is in does it count, so a tap of a grab button
       // scores nothing, and only then can it be tweaked. Changing grabs starts the reach again.
       if (r.uber < 0) {
-        const ng = r.uberWait >= 0 ? 0 : g;
+        const ng = r.uberWait >= 0 || r.uberDown > 0 ? 0 : g;
         if (ng !== r.grab) r.grabHold = 0;
         r.grab = ng;
         if (r.grab) r.grabHold += dt;

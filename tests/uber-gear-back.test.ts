@@ -61,4 +61,23 @@ describe('gear back on before landing', () => {
     expect(r.crash).toBeLessThanOrEqual(0);
     expect(events.some((e) => e.t === 'trick' && e.uber)).toBe(true);
   });
+  it('no grab and no new Uber until the gear is back on; held through, the next one starts the moment it is', () => {
+    const { r, step } = setup();
+    step({ grabs: 2 }, 5);
+    expect(r.grab).toBe(0);
+    step({ boost: true, grabs: UBER_BITS[1] }, 5);
+    expect(r.uber).toBe(-1);
+    expect(r.uberWait).toBeLessThan(0);
+    for (let i = 0; i < 120 && r.uber < 0; i++) step({ boost: true, grabs: UBER_BITS[1] });
+    expect(r.uber).toBe(1);
+    expect(r.uberDown).toBe(0);
+  });
+  it('a grab held through the gear coming back starts once it is on', () => {
+    const { r, step } = setup();
+    step({ grabs: 2 }, 3);
+    expect(r.grab).toBe(0);
+    for (let i = 0; i < 120 && r.uberDown > 0; i++) step({ grabs: 2 });
+    step({ grabs: 2 });
+    expect(r.grab).toBe(2);
+  });
 });
