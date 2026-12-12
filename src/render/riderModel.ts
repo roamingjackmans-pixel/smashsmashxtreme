@@ -1058,7 +1058,7 @@ export class RiderModel {
     }
     // gear pose in the rider's own space (so it can stay put while the rider tumbles), then into the spinner's
     const gp = V1.set(0, 0, 0);
-    E1.set(0, 0, 0);
+    E1.set(0, 0, 0, 'XYZ');
     const legs = (a: number, b: number) => {
       this.thighL.rotation.x = a;
       this.thighR.rotation.x = b;
@@ -1246,6 +1246,172 @@ export class RiderModel {
         this.armR.rotation.set((-2.65 + Math.sin(now * 14) * 0.3) * s, 0, (0.35 + Math.cos(now * 14) * 0.35) * s);
         this.foreR.rotation.x = -0.3 * s;
         this.head.rotation.x = bk * 0.35 * s;
+        break;
+      }
+      case 'jumprope': {
+        // the gear swung round in a big vertical loop like a skipping rope, the rider hopping over it as it passes under
+        gf = 'body';
+        const a = t * TAU * 2.5;
+        const tuck = Math.max(0, -Math.cos(a)) * s;
+        bodyTurn(0, 0, 0.9, tuck * 0.35);
+        gp.set(0, 0.8 + Math.cos(a) * 1.15 * s, Math.sin(a) * 1.15 * s);
+        E1.set(a, Math.PI / 2, 0);
+        const arm = (((a - Math.PI) % TAU) - TAU) % TAU;
+        this.armL.rotation.set(arm * s, 0, -0.45 * s);
+        this.armR.rotation.set(arm * s, 0, 0.45 * s);
+        this.foreL.rotation.x = this.foreR.rotation.x = -0.2 * s;
+        legs(-1.3 * tuck, -1.3 * tuck);
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.2 + 1.9 * tuck;
+        this.head.rotation.x = 0.25 * s;
+        break;
+      }
+      case 'lasso': {
+        // one hand overhead whirling the gear round by its end in a wide circle, the other on the hip, bow-legged
+        gf = 'body';
+        const a = now * 13;
+        bodyTurn(0, Math.sin(a) * 0.08 * s, 0.9, Math.abs(Math.sin(now * 7)) * 0.12 * s);
+        gp.set(0.3 + Math.cos(a) * 1.05 * s, 1.5 + 0.55 * s, Math.sin(a) * 1.05 * s);
+        E1.set(0.35 * s, -a + Math.PI / 2, 0);
+        this.armR.rotation.set((-2.75 + Math.sin(a) * 0.25) * s, 0, (0.3 + Math.cos(a) * 0.25) * s);
+        this.foreR.rotation.x = -0.25 * s;
+        this.armL.rotation.set(0.25 * s, 0, -0.75 * s);
+        this.foreL.rotation.x = -1.9 * s;
+        legs(-0.35 * s, -0.35 * s);
+        this.thighL.rotation.z = -0.4 * s;
+        this.thighR.rotation.z = 0.4 * s;
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.7 * s;
+        this.head.rotation.x = -0.35 * s;
+        break;
+      }
+      case 'angel': {
+        // lying back flat on the air, arms and legs sweeping open and shut, the gear whirling flat above like a fan
+        gf = 'body';
+        sp.rotation.y += turn(t * Math.PI);
+        bodyTurn(-1.4 * s, 0, 0.9);
+        const w = (1 - Math.cos(now * 8)) / 2;
+        gp.set(0, 1.0, 0.85 * s);
+        E1.set(-Math.PI / 2, 0, now * 7, 'ZYX');
+        this.armL.rotation.set(0, 0, -(0.3 + w * 2.5) * s);
+        this.armR.rotation.set(0, 0, (0.3 + w * 2.5) * s);
+        this.foreL.rotation.x = this.foreR.rotation.x = 0;
+        legs(0, 0);
+        this.thighL.rotation.z = -(0.08 + w * 0.6) * s;
+        this.thighR.rotation.z = (0.08 + w * 0.6) * s;
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.05;
+        this.head.rotation.x = 0.4 * s;
+        break;
+      }
+      case 'paddle': {
+        // belly down on the gear like a surfboard, arms windmilling through the water, feet flicking, head up
+        gf = 'body';
+        sp.rotation.z += Math.sin(now * 3.5) * 0.12 * s;
+        bodyTurn(1.45 * s, 0, 0.9, Math.sin(now * 3.5) * 0.08 * s);
+        gp.set(0, 0.75, 0.24);
+        E1.set(-Math.PI / 2, 0, 0);
+        const a = now * 9;
+        this.armL.rotation.set(-((a % TAU) + TAU) % TAU * s, 0, -0.3 * s);
+        this.armR.rotation.set(-(((a + Math.PI) % TAU) + TAU) % TAU * s, 0, 0.3 * s);
+        this.foreL.rotation.x = this.foreR.rotation.x = -0.15 * s;
+        legs(Math.sin(now * 14) * 0.2 * s, -Math.sin(now * 14) * 0.2 * s);
+        this.thighL.rotation.z = -0.05;
+        this.thighR.rotation.z = 0.05;
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.35 * s;
+        this.head.rotation.x = -0.9 * s;
+        break;
+      }
+      case 'drummer': {
+        // sat on thin air with the gear held flat in front like a drum, sticks (fists) flying, head banging, kick foot
+        gf = 'body';
+        bodyTurn(0.1 * s, 0, 0.9, Math.abs(Math.sin(now * 11)) * 0.05 * s);
+        gp.set(0, 1.0, 0.55);
+        E1.set(0.15 * s, Math.PI / 2, 0);
+        const hL = Math.max(0, Math.sin(now * 24));
+        const hR = Math.max(0, Math.sin(now * 24 + Math.PI));
+        this.armL.rotation.set((-0.55 - hL * 0.4) * s, 0, 0.2 * s);
+        this.armR.rotation.set((-0.55 - hR * 0.4) * s, 0, -0.2 * s);
+        this.foreL.rotation.x = (-1.0 - hL * 0.7) * s;
+        this.foreR.rotation.x = (-1.0 - hR * 0.7) * s;
+        legs(-1.4 * s, (-1.4 + Math.max(0, Math.sin(now * 12)) * 0.35) * s);
+        this.shinL.rotation.x = 1.5 * s;
+        this.shinR.rotation.x = (1.5 - Math.max(0, Math.sin(now * 12)) * 0.5) * s;
+        this.head.rotation.x = Math.sin(now * 12) * 0.4 * s;
+        break;
+      }
+      case 'headspin': {
+        // flipped upside down onto the head, legs in a wide V, spinning like a top; the gear spins flat on the soles
+        gf = 'body';
+        sp.rotation.y += turn(t * TAU * 4);
+        bodyTurn(Math.PI * s, 0, 0.85);
+        gp.set(0, 0.12, 0);
+        E1.set(0, now * 17, 0);
+        this.armL.rotation.set(-2.85 * s, 0, -0.35 * s);
+        this.armR.rotation.set(-2.85 * s, 0, 0.35 * s);
+        this.foreL.rotation.x = this.foreR.rotation.x = -0.5 * s;
+        legs(0, 0);
+        this.thighL.rotation.z = -0.65 * s;
+        this.thighR.rotation.z = 0.65 * s;
+        this.shinL.rotation.x = this.shinR.rotation.x = 0.05;
+        break;
+      }
+      case 'baton': {
+        // high-stepping like a majorette, the gear twirled in one hand like a baton; flung sky high, a pirouette, caught
+        gf = 'body';
+        const q = t % 1;
+        const u = q > 0.35 && q < 0.8 ? (q - 0.35) / 0.45 : -1;
+        const up = u >= 0 ? Math.sin(u * Math.PI) : 0;
+        sp.rotation.y += turn(u >= 0 ? smooth(u) * TAU : q > 0.5 ? TAU : 0);
+        bodyTurn(0, 0, 0.9);
+        const spin = now * (u >= 0 ? 26 : 18);
+        gp.set(0.3, 1.3 + up * 2.6 * s, 0.6 * (1 - up));
+        E1.set(0, Math.PI / 2, spin, 'ZYX');
+        this.armR.rotation.set(-1.45 * s - up * 1.5 * s, 0, 0.15 * s);
+        this.foreR.rotation.x = -0.3 * s;
+        this.armL.rotation.set(-up * 2.9 * s, 0, -1.3 * s * (1 - up));
+        this.foreL.rotation.x = -0.2 * s;
+        const st = Math.sin(now * 8);
+        legs((-0.2 - Math.max(0, st) * 1.4) * s, (-0.2 - Math.max(0, -st) * 1.4) * s);
+        this.shinL.rotation.x = (0.15 + Math.max(0, st) * 1.6) * s;
+        this.shinR.rotation.x = (0.15 + Math.max(0, -st) * 1.6) * s;
+        this.head.rotation.x = -up * 0.8 * s;
+        break;
+      }
+      case 'rowboat': {
+        // sat back, knees up, paddling the gear like a canoe oar: a stroke on one side, then the other
+        gf = 'body';
+        const f = now * 2.4;
+        const p = f % 1;
+        const side = Math.floor(f) % 2 ? 1 : -1;
+        sp.rotation.z += Math.sin(f * Math.PI) * 0.1 * s;
+        bodyTurn(0.15 * s, 0, 0.9);
+        this.torso.rotation.y = side * 0.45 * s;
+        gp.set(side * 0.55 * s, 0.75, (0.55 - p * 1.1) * s);
+        E1.set(-1.25 + p * 0.5, 0, side * 0.2);
+        this.armL.rotation.set((-1.1 + p * 0.9) * s, 0, side * 0.45 * s);
+        this.armR.rotation.set((-0.9 + p * 0.9) * s, 0, side * 0.45 * s);
+        this.foreL.rotation.x = this.foreR.rotation.x = -0.5 * s;
+        legs(-1.35 * s, -1.35 * s);
+        this.shinL.rotation.x = this.shinR.rotation.x = 1.0 * s;
+        this.head.rotation.y = side * 0.3 * s;
+        break;
+      }
+      case 'rocket': {
+        // astride the gear like a rocket, leant right down over it, fist punched out ahead: two loop-the-loops and a
+        // barrel roll, rider and gear together
+        gf = 'body';
+        sp.rotation.x += turn(t * TAU * 2);
+        sp.rotation.z += turn(t * TAU);
+        bodyTurn(0.6 * s, 0, 0.9);
+        gp.set(0, 0.8, 0.25);
+        E1.set(-0.55 * s, 0, 0);
+        this.armL.rotation.set(-1.0 * s, 0, 0.25 * s);
+        this.foreL.rotation.x = -0.4 * s;
+        this.armR.rotation.set(-2.5 * s, 0, 0.1 * s);
+        this.foreR.rotation.x = 0;
+        legs(0.35 * s, 0.35 * s);
+        this.thighL.rotation.z = -0.4 * s;
+        this.thighR.rotation.z = 0.4 * s;
+        this.shinL.rotation.x = this.shinR.rotation.x = 1.3 * s;
+        this.head.rotation.x = -0.7 * s;
         break;
       }
       case 'mayhem': {

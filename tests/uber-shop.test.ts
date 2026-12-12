@@ -16,6 +16,8 @@ describe('Store Ubers', () => {
     }
     expect(COSMETICS.some((c) => c.id.startsWith('p-ub-'))).toBe(false);
     expect(new Set(SHOP_UBERS.map((u) => u.anim)).size).toBe(SHOP_UBERS.length);
+    // six quick, four long, two crazy
+    expect([0, 1, 2].map((k) => SHOP_UBERS.filter((u) => u.tier === k).length)).toEqual([6, 4, 2]);
   });
   it('a Store Uber only goes on a button of its kind', () => {
     const quick = SHOP_UBERS.find((u) => u.tier === 0)!.id;

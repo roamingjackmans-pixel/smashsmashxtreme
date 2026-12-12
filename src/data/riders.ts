@@ -32,7 +32,7 @@ export interface Outfit {
  * Every rider has six Ubers, in button order: X + L1, R1, L2, R2, then the long two, L1+L2 and R1+R2 (UBER_BUTTONS).
  * In all of them the board or skis come off the feet for something daft, and must be back on before the landing.
  */
-export type UberAnim = 'boardSpin' | 'helicopter' | 'superman' | 'guitar' | 'splits' | 'moonwalk' | 'handstand' | 'cannonball' | 'tornado' | 'surfer' | 'mayhem' | 'pogo' | 'carpet' | 'bronco';
+export type UberAnim = 'boardSpin' | 'helicopter' | 'superman' | 'guitar' | 'splits' | 'moonwalk' | 'handstand' | 'cannonball' | 'tornado' | 'surfer' | 'mayhem' | 'pogo' | 'carpet' | 'bronco' | 'jumprope' | 'lasso' | 'angel' | 'paddle' | 'drummer' | 'headspin' | 'baton' | 'rowboat' | 'rocket';
 export const UBER_BUTTONS = ['L1', 'R1', 'L2', 'R2', 'L1+L2', 'R1+R2', 'L2+R2'];
 /** grab bits for each Uber slot (see data/tricks.ts) */
 export const UBER_BITS = [1, 2, 4, 8, 5, 10, 12];
@@ -61,9 +61,21 @@ export interface ShopUber extends Uber {
   blurb: string;
 }
 export const SHOP_UBERS: ShopUber[] = [
+  // quick (L1 R1 L2 R2)
+  { id: 'ub-jumprope', name: 'Jump Rope', anim: 'jumprope', points: 3400, time: 1.3, tier: 0, price: 1000, blurb: 'Swing the gear round you like a skipping rope and hop over it, again and again.' },
+  { id: 'ub-lasso', name: 'Lasso', anim: 'lasso', points: 3500, time: 1.3, tier: 0, price: 1250, blurb: 'Whirl the gear round overhead by one end like a cowboy\'s lasso, bow-legged and yee-hawing.' },
   { id: 'ub-pogo', name: 'Pogo Stick', anim: 'pogo', points: 3600, time: 1.35, tier: 0, price: 1500, blurb: 'Stand the gear on end and boing about on it like a pogo stick.' },
+  { id: 'ub-angel', name: 'Snow Angel', anim: 'angel', points: 3300, time: 1.25, tier: 0, price: 1750, blurb: 'Lie back on the air with the gear under you and sweep your arms and legs like a snow angel.' },
+  { id: 'ub-paddle', name: 'Paddle Out', anim: 'paddle', points: 3700, time: 1.4, tier: 0, price: 2000, blurb: 'Belly down on your gear like a surfboard, paddling hard for the next wave.' },
+  { id: 'ub-drummer', name: 'Air Drummer', anim: 'drummer', points: 3800, time: 1.45, tier: 0, price: 2500, blurb: 'Hold the gear out like a drum kit and hammer out a solo, head banging, foot on the kick.' },
+  // long (L1+L2, R1+R2)
+  { id: 'ub-rowboat', name: 'Rowboat', anim: 'rowboat', points: 5900, time: 2.0, tier: 1, price: 2750, blurb: 'Sit back and paddle the gear like a canoe oar, stroke after stroke, side to side.' },
+  { id: 'ub-headspin', name: 'Headspin', anim: 'headspin', points: 6400, time: 2.2, tier: 1, price: 3000, blurb: 'Flip upside down and spin on your head like a breakdancer, the gear whirling on your feet.' },
   { id: 'ub-carpet', name: 'Magic Carpet', anim: 'carpet', points: 6200, time: 2.1, tier: 1, price: 3500, blurb: 'Sit on your gear like a flying carpet and float round in a lazy circle, waving to the crowd.' },
+  { id: 'ub-baton', name: 'Baton Twirl', anim: 'baton', points: 6000, time: 2.05, tier: 1, price: 4000, blurb: 'High-step like a majorette, twirl the gear like a baton, fling it sky high, pirouette and catch.' },
+  // crazy (L2+R2)
   { id: 'ub-bronco', name: 'Bucking Bronco', anim: 'bronco', points: 12000, time: 2.5, tier: 2, price: 6500, blurb: 'Ride your gear like a wild horse: it bucks, spins and throws you clean over it.' },
+  { id: 'ub-rocket', name: 'Rocket Ride', anim: 'rocket', points: 12000, time: 2.5, tier: 2, price: 7500, blurb: 'Straddle the gear like a rocket and blast through two loop-the-loops and a barrel roll, fist first.' },
 ];
 export const shopUber = (id: string | undefined): ShopUber | undefined => (id ? SHOP_UBERS.find((u) => u.id === id) : undefined);
 /** what a button does: one of the rider's own Ubers (its index) or a Store Uber (its id) */
